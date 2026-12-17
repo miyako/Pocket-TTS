@@ -1,0 +1,163 @@
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact normalized commit to build
+        type: string
+        default: ''
+      release_call:
+        description: Release caller performs mandatory 4D acceptance separately
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  configuration:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.configuration.outputs.matrix }}
+      initialized: ${{ steps.configuration.outputs.initialized }}
+      language: ${{ steps.configuration.outputs.language }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check generated reference icons
+        run: python scripts/generate_icons.py --check
+      - name: Install pinned workflow validator dependency
+        run: python -m pip install -r tooling/requirements-workflow.txt
+      - name: Validate canonical workflow contract
+        run: python scripts/workflow_contract.py
+      - name: Static and initializer tests (no CLI toolchains)
+        env:
+          TEST_CLI_LANGUAGE: none
+        run: python -m unittest discover -s tests -v
+      - name: Read configured native matrix
+        id: configuration
+        run: python scripts/ci_config.py matrix
+
+  native:
+    needs: configuration
+    if: needs.configuration.outputs.initialized == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.configuration.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      TEST_CLI_LANGUAGE: ${{ matrix.language }}
+      CLI_TARGET: ${{ matrix.target }}
+      CLI_LANGUAGE: ${{ matrix.language }}
+    steps:
+      # Windows runners default to core.autocrlf=true, which checks out CRLF
+      # and breaks line-ending-sensitive checks (gofmt, fmt, clang-format).
+      - name: Disable autocrlf
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        if: matrix.language == 'go'
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - name: Set up Rust 1.99.1 only when selected
+        if: matrix.language == 'rust'
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Select Rust 1.99.1
+        if: matrix.language == 'rust'
+        run: rustup default 1.99.1
+      - name: Selected CLI contract tests
+        run: python -m unittest discover -s tests -p test_cli.py -v
+      - name: Native build and protocol smoke tests
+        run: python scripts/build_cli.py --target "$CLI_TARGET" --language "$CLI_LANGUAGE"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: |
+            build/${{ matrix.target }}/*
+            !build/${{ matrix.target }}/cargo/**
+            !build/${{ matrix.target }}/cmake/**
+          if-no-files-found: error
+          retention-days: 7
+
+  assembly:
+    needs: [configuration, native]
+    if: needs.configuration.outputs.initialized == 'true'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-macos-x64
+          path: build/macos-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-macos-arm64
+          path: build/macos-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-windows-x64
+          path: build/windows-x64
+      - name: Assemble universal macOS and x64 Windows resources
+        id: assemble
+        run: python scripts/ci_config.py assemble
+      - uses: actions/upload-artifact@v4
+        with:
+          name: component-resources
+          path: ${{ steps.assemble.outputs.resources }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Download pinned free tool4D for optional branch and PR integration tests
+        if: vars.FOURD_ENABLED == 'true' && github.ref_type != 'tag' && !inputs.release_call
+        env:
+          TOOL4D_URL: ${{ vars.TOOL4D_URL }}
+          TOOL4D_SHA256: ${{ vars.TOOL4D_SHA256 }}
+        run: python scripts/ci_config.py download-tool4d
+      - name: Build and accept an inspectable compiled component without publication
+        if: vars.FOURD_ENABLED == 'true' && github.ref_type != 'tag' && !inputs.release_call
+        run: >-
+          python scripts/accept_hosted.py --repository "$GITHUB_REPOSITORY"
+          --tool4d .tools/tool4d.app/Contents/MacOS/tool4d
+      - name: Retain accepted compiled ZIP and adjacent evidence
+        if: vars.FOURD_ENABLED == 'true' && github.ref_type != 'tag' && !inputs.release_call
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiled-component
+          path: |
+            dist/*.zip
+            dist/*.acceptance.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Preserve failed or successful 4D diagnostics
+        if: always() && vars.FOURD_ENABLED == 'true' && github.ref_type != 'tag' && !inputs.release_call
+        uses: actions/upload-artifact@v4
+        with:
+          name: component-acceptance-diagnostics
+          path: |
+            build/hosted-acceptance.json
+            build/source-host-status.json
+            build/compile-status.json
+            build/compiled-host-status.json
+            build/host-status.json
+          if-no-files-found: warn
+          retention-days: 30
