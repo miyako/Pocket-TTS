@@ -102,8 +102,9 @@ class ContractTests:
                 ["cmake", "--build", str(build), "--config", "Release"],
             ]
         for command in commands:
+            # A cold release build can take several minutes on hosted runners.
             result = subprocess.run(
-                command, cwd=source, env=environment, capture_output=True, timeout=180
+                command, cwd=source, env=environment, capture_output=True, timeout=900
             )
             if result.returncode:
                 raise RuntimeError(
