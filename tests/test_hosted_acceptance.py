@@ -25,9 +25,10 @@ class HostedAcceptanceTests(unittest.TestCase):
         self.tool.write_bytes(b"synthetic tool identity")
         for target in accept_hosted.TARGETS:
             executable = self.root / "build" / target / (
-                "example-cli.exe" if target == "windows-x64" else "example-cli")
+                "example-cli.exe" if target in accept_hosted.WINDOWS_TARGETS else "example-cli")
             executable.parent.mkdir()
-            executable.write_bytes(test_delivery.synthetic_pe() if target == "windows-x64" else b"native slice")
+            executable.write_bytes(test_delivery.synthetic_pe(0xAA64) if target == "windows-arm" else
+                                   test_delivery.synthetic_pe() if target == "windows-x64" else b"native slice")
             record(self.root, target, executable, True, "synthetic test compiler")
         self.host_calls = []
 
@@ -168,6 +169,23 @@ class HostedAcceptanceTests(unittest.TestCase):
                 dmg.write_bytes(b"synthetic DMG")
                 unsigned = json.loads((self.root / "build/hosted-acceptance.json").read_text())[
                     "unsigned_artifact"]
+                cli_assets = accept_hosted.package_cli_assets(
+                    self.root, self.fixture.config, archive, archive.parent, inspection=False)
+                cli_proof = {}
+                for metadata in cli_assets:
+                    entry = {
+                        "asset": metadata["asset"], "sha256": metadata["sha256"],
+                        "executable": metadata["executable"],
+                        "executableSHA256": metadata["executable_sha256"],
+                    }
+                    if metadata["target"] == "macos-universal":
+                        entry.update({
+                            "notarization": {"status": "Accepted",
+                                             "submissionUUID": "12345678-1234-4321-8765-123456789abc"},
+                            "stapled": False,
+                            "stapleReason": "Bare CLI ZIPs cannot be stapled; the DMG is notarized.",
+                        })
+                    cli_proof[metadata["target"]] = entry
                 proof = {
                     "schema": 1, "version": "0.1.0", "sourceSHA": "a" * 40, "releaseTag": "0.1.0",
                     "unsignedCompileInputSHA256": self.fixture.status["input_sha256"],
@@ -180,6 +198,7 @@ class HostedAcceptanceTests(unittest.TestCase):
                     "dmg": {"stapled": True, "validated": True, "sha256": accept_hosted.sha256(dmg)},
                     "zip": {"stapled": False, "notarizedViaDMG": True,
                             "origin": "final-mounted-accepted-DMG", "sha256": accept_hosted.sha256(archive)},
+                    "cliAssets": cli_proof,
                 }
                 (archive.parent / "example-component-signing.json").write_text(json.dumps(proof))
             return subprocess.CompletedProcess(arguments, 0, "tool4d 20.7 101905\n", "")
@@ -195,7 +214,7 @@ class HostedAcceptanceTests(unittest.TestCase):
         self.assertEqual(self.host_calls, [False, True, True])
         self.assertEqual(report["steps"]["signing"]["status"], "passed")
         self.assertNotEqual(report["unsigned_artifact"]["sha256"], report["artifact"]["sha256"])
-        self.assertEqual(len(report["assets"]), 3)
+        self.assertEqual(len(report["assets"]), 6)
         for asset in report["assets"]:
             self.assertEqual(accept_hosted.sha256(self.root / asset["path"]), asset["sha256"])
         self.assertIn([sys.executable, str(helper), "sign", "--root", str(self.root),

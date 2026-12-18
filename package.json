@@ -1,8 +1,8 @@
 {
-  "name": "4d-component-template",
+  "name": "Pocket-TTS",
   "version": "0.1.0",
   "private": true,
-  "description": "Deterministic UTF-8 greeting example",
+  "description": "Local text-to-speech with Kyutai Pocket TTS: multilingual models and voices, voice cloning and KV-state export, streaming WAV synthesis, playback with recording, JSONL jobs, cancellation and caching",
   "license": "MIT",
   "tool": {
     "platform": "macos",

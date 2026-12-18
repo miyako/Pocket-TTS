@@ -72,8 +72,11 @@ jobs:
         with:
           name: cli-windows-x64
           path: build/windows-x64
-      - name: Verify native Windows build and stage its executable
-        id: snapshot
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-windows-arm
+          path: build/windows-arm
+      - name: Verify both native Windows builds and stage their executables
         env:
           RELEASE_SHA: ${{ needs.preflight.outputs.source_sha }}
         run: python scripts/windows_signing.py snapshot
@@ -81,7 +84,7 @@ jobs:
         id: unsigned
         with:
           name: windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/windows-unsigned/${{ steps.snapshot.outputs.cli }}.exe
+          path: build/windows-unsigned
           if-no-files-found: error
           retention-days: 1
 
@@ -104,7 +107,15 @@ jobs:
       needs.windows_stage.result == 'success' &&
       ((needs.preflight.outputs.windows_signing == 'true' && needs.windows_sign.result == 'success') ||
       (needs.preflight.outputs.windows_signing == 'false' && needs.windows_sign.result == 'skipped'))
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2022
+          - target: windows-arm
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       actions: read
@@ -129,6 +140,10 @@ jobs:
         with:
           name: cli-windows-x64
           path: build/windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-windows-arm
+          path: build/windows-arm
       - name: Download exact central signing output
         if: needs.preflight.outputs.windows_signing == 'true'
         uses: actions/download-artifact@v4
@@ -137,17 +152,17 @@ jobs:
           path: build/central-signed
       - name: Validate unsigned Windows artifact remains unchanged
         if: needs.preflight.outputs.windows_signing == 'false'
-        run: python scripts/windows_signing.py finalize
+        run: python scripts/windows_signing.py finalize --target "${{ matrix.target }}"
       - name: Verify central evidence, signature and signed CLI vectors
         if: needs.preflight.outputs.windows_signing == 'true'
         run: >-
-          python scripts/windows_signing.py finalize
+          python scripts/windows_signing.py finalize --target "${{ matrix.target }}"
           --signed-artifact build/central-signed
       - uses: actions/upload-artifact@v4
         id: windows_release
         with:
-          name: cli-windows-release
-          path: build/windows-x64/*
+          name: cli-windows-${{ matrix.target }}-release
+          path: build/${{ matrix.target }}/*
           if-no-files-found: error
           retention-days: 7
 
@@ -178,8 +193,12 @@ jobs:
           path: build/macos-arm64
       - uses: actions/download-artifact@v4
         with:
-          name: cli-windows-release
+          name: cli-windows-x64-release
           path: build/windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-windows-arm-release
+          path: build/windows-arm
       - name: Download SHA-256-verified tool4D
         run: python scripts/ci_config.py download-tool4d
       - name: Build and accept unsigned component without Apple secrets

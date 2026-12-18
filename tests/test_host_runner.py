@@ -17,10 +17,6 @@ CONTRACT = json.loads((ROOT / "tests/host/contract.json").read_text(encoding="ut
 
 
 def valid_status(compiled=False):
-    status = {"success": True, "finished": True, "compiled": compiled,
-              "cases": [{"ok": True, **copy.deepcopy(case)} for case in CONTRACT["feature"]["cases"]],
-              "fileArgument": {"ok": True, "stdout": "file round trip", "stderr": "", "exitCode": 0},
-              "folderArgument": {"ok": True, "stdout": "folder round trip", "stderr": "", "exitCode": 0}}
     def apply_assertions(value, assertions):
         for assertion in assertions:
             tokens = assertion["path"].split("/")[1:]
@@ -34,19 +30,36 @@ def valid_status(compiled=False):
             key = int(tokens[-1]) if isinstance(destination, list) else tokens[-1]
             if "equals" in assertion:
                 destination[key] = copy.deepcopy(assertion["equals"])
+            if "matches" in assertion:
+                destination[key] = {
+                    "target": "macOS-universal", "jobID": "job-1",
+                    "stdout": "feature output\n", "stderr": "",
+                }.get(key, "placeholder")
+            if "absent" in assertion and assertion["absent"]:
+                destination.pop(key, None)
             if "length" in assertion:
                 destination[key] = [{} for _ in range(assertion["length"])]
             if "each" in assertion:
                 destination[key] = [apply_assertions(entry, assertion["each"]) for entry in destination[key]]
         return value
 
+    feature = CONTRACT["feature"]
+    if "cases" in feature:
+        cases = [{"ok": True, **copy.deepcopy(case)} for case in feature["cases"]]
+    else:
+        cases = []
+        for _ in range(feature["caseCount"]):
+            case = {"ok": True, "stdout": "feature output\n", "stderr": "", "exitCode": 0,
+                    "value": {"protocol": 1}}
+            cases.append(apply_assertions(case, feature["caseAssertions"]))
+    status = {"success": True, "finished": True, "compiled": compiled,
+              "cases": cases,
+              "fileArgument": {"ok": True, "stdout": "file round trip", "stderr": "", "exitCode": 0},
+              "folderArgument": {"ok": True, "stdout": "folder round trip", "stderr": "", "exitCode": 0},
+              "renamedExecutable": {"ok": True, "stdout": "renamed executable", "stderr": "", "exitCode": 0}}
+
     for section in ("feature", "execution"):
         status = apply_assertions(status, CONTRACT[section]["assertions"])
-    assertions = {entry["path"]: entry for entry in CONTRACT["execution"]["assertions"]}
-    rejected = assertions["/rejectedArguments"]["each"][0]["equals"]
-    status["rejectedArguments"] = [{"type": i, "result": copy.deepcopy(rejected)} for i in range(9)]
-    nul = assertions["/rejectedNul"]["each"][0]["equals"]
-    status["rejectedNul"] = [copy.deepcopy(nul) for _ in range(3)]
     return status
 
 
@@ -205,12 +218,18 @@ class ContractTests(unittest.TestCase):
         runner.validate_status(status, contract, False)
 
     def test_contract_malformed_and_empty_sections_fail_closed(self):
+        def remove_case_value(contract):
+            if "cases" in contract["feature"]:
+                contract["feature"]["cases"][0].pop("value")
+            else:
+                contract["feature"]["caseCount"] = 0
+
         for mutation in (
                 lambda c: c.update(schema=True),
                 lambda c: c["feature"].update(cases=[]),
                 lambda c: c["feature"].update(assertions=[]),
                 lambda c: c["execution"].update(assertions=[]),
-                lambda c: c["feature"]["cases"][0].pop("value"),
+                remove_case_value,
                 lambda c: c["execution"].update(successPaths=None),
                 lambda c: c["execution"]["assertions"].append({"path": "/success", "equal": True})):
             contract = copy.deepcopy(CONTRACT)

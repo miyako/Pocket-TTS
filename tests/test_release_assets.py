@@ -11,6 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import ci_config
 import release_assets
 import test_delivery
 import test_host_runner
@@ -27,6 +28,7 @@ class ReleaseAssetsTests(unittest.TestCase):
         contract.parent.mkdir(parents=True)
         contract.write_text(json.dumps(test_host_runner.CONTRACT))
         archive = self.fixture.package()
+        self.archive = archive
         self.evidence = archive.with_suffix(".acceptance.json")
         self.report = {
             "schema": 1, "scope": "hosted", "commit": self.revision,
@@ -35,6 +37,7 @@ class ReleaseAssetsTests(unittest.TestCase):
             "configuration": self.fixture.config,
             "steps": {
                 "assembly": {"status": "passed"}, "package": {"status": "passed"},
+                "cli_assets": {"status": "passed"},
                 "compile": {"status": "passed", "details": self.fixture.status},
                 "source_host": {"status": "passed", "details": test_host_runner.valid_status(False)},
                 "compiled_host": {"status": "passed", "details": test_host_runner.valid_status(True)},
@@ -51,7 +54,10 @@ class ReleaseAssetsTests(unittest.TestCase):
                     "source_sha256": release_assets.source_digest(self.root)}}
         self.report["steps"]["cli_test_windows-x64"]["details"]["binary_sha256"] = (
             release_assets.sha256(self.fixture.windows))
+        self.report["steps"]["cli_test_windows-arm"]["details"]["binary_sha256"] = (
+            release_assets.sha256(self.fixture.windows_arm))
         self.report["artifact"] = self.report["assets"][0]
+        self.refresh_cli_assets()
         self.save()
 
     def save(self):
@@ -62,11 +68,35 @@ class ReleaseAssetsTests(unittest.TestCase):
             return release_assets.verify_assets(
                 self.root, "owner/example-component", "0.1.0", self.revision, signed)
 
+    def refresh_cli_assets(self):
+        records = ci_config.package_cli_assets(
+            self.root, self.fixture.config, self.archive, self.archive.parent, inspection=False)
+        by_path = {asset["path"]: asset for asset in self.report["assets"]}
+        entries = []
+        for record in records:
+            path = "dist/" + record["asset"]
+            asset = by_path.get(path)
+            if asset is None:
+                asset = {"path": path}
+                self.report["assets"].append(asset)
+                by_path[path] = asset
+            asset.update(sha256=record["sha256"], bytes=record["bytes"])
+            entries.append({
+                "target": record["target"], "asset": path, "sha256": record["sha256"],
+                "bytes": record["bytes"], "executable": record["executable"],
+                "executable_sha256": record["executable_sha256"],
+                "source_archive_sha256": release_assets.sha256(self.archive),
+                "source_resource": record["source_resource"],
+            })
+        self.report["cli_assets"] = entries
+
     def test_unsigned_exact_bytes_and_complete_contract_pass_without_secrets(self):
         with patch.dict("os.environ", {}, clear=True):
             assets = self.verify()
-        self.assertEqual([path.name for path in assets],
-                         ["example-component.zip", "example-component.acceptance.json"])
+        names = ci_config.cli_asset_names(self.fixture.config)
+        self.assertEqual([path.name for path in assets], [
+            "example-component.zip", *(names[target] for target in ci_config.CLI_ASSET_TARGETS),
+            "example-component.acceptance.json"])
 
     def test_false_finished_wrong_commit_and_source_shaped_host_are_rejected(self):
         original = copy.deepcopy(self.report)
@@ -165,6 +195,44 @@ class ReleaseAssetsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unvalidated assets"):
             self.verify()
 
+    def test_inspection_marker_never_becomes_a_release_asset(self):
+        marker = self.root / "dist" / "UNSIGNED-INSPECTION.json"
+        marker.write_text('{"inspection":true,"publishable":false}\n')
+        with self.assertRaisesRegex(ValueError, "unvalidated assets"):
+            self.verify()
+        marker.unlink()
+        self.report["steps"]["cli_assets"] = {"status": "not_run"}
+        self.save()
+        with self.assertRaisesRegex(ValueError, "required acceptance step did not pass: cli_assets"):
+            self.verify()
+
+    def test_standalone_cli_zip_rejects_unexpected_entries(self):
+        name = ci_config.cli_asset_names(self.fixture.config)["macos-universal"]
+        path = self.root / "dist" / name
+        with zipfile.ZipFile(path, "a") as packed:
+            packed.writestr("unexpected/", b"")
+        digest = release_assets.sha256(path)
+        size = path.stat().st_size
+        for asset in self.report["assets"]:
+            if asset["path"] == "dist/" + name:
+                asset.update(sha256=digest, bytes=size)
+        for entry in self.report["cli_assets"]:
+            if entry["target"] == "macos-universal":
+                entry.update(sha256=digest, bytes=size)
+        self.save()
+        with self.assertRaisesRegex(ValueError, "exactly the configured executable"):
+            self.verify()
+
+    def test_windows_policy_cannot_accept_an_unsigned_release(self):
+        (self.root / "release-policy.json").write_text(json.dumps({
+            "schema": 1, "apple_notarized_versions": [],
+            "windows_authenticode_versions": ["0.1.0"]}))
+        self.report["windows_signing_required"] = True
+        self.report["steps"]["windows_signing"] = {"status": "passed", "details": {}}
+        self.save()
+        with self.assertRaisesRegex(ValueError, "Windows signing provenance is incomplete"):
+            self.verify()
+
     def test_policy_cannot_downgrade_or_approve_missing_signed_assets(self):
         with self.assertRaisesRegex(ValueError, "signing"):
             self.verify(signed=True)
@@ -186,19 +254,42 @@ class ReleaseAssetsTests(unittest.TestCase):
 
     def test_windows_signing_policy_requires_exact_central_evidence(self):
         archive = self.root / self.report["artifact"]["path"]
-        signed_binary = b"signed Windows executable"
+        signed = {
+            "windows-x64": test_delivery.synthetic_pe(0x8664) + b"signed",
+            "windows-arm": test_delivery.synthetic_pe(0xAA64) + b"signed",
+        }
+        locations = {
+            "windows-x64": "Resources/bin/Windows/example-cli.exe",
+            "windows-arm": "Resources/bin/Windows/arm64/example-cli.exe",
+        }
         with zipfile.ZipFile(archive) as source:
             files = [(entry, source.read(entry)) for entry in source.infolist()]
         altered = io.BytesIO()
         with zipfile.ZipFile(altered, "w") as packed:
             for entry, content in files:
-                if entry.filename.endswith("/Resources/bin/Windows/example-cli.exe"):
-                    content = signed_binary
+                for target, location in locations.items():
+                    if entry.filename.endswith("/" + location):
+                        content = signed[target]
                 packed.writestr(entry, content)
         archive.write_bytes(altered.getvalue())
-        manifest = self.report["steps"]["cli_test_windows-x64"]["details"]
-        unsigned_hash = manifest["binary_sha256"]
-        manifest["binary_sha256"] = hashlib.sha256(signed_binary).hexdigest()
+        manifests = {
+            target: self.report["steps"]["cli_test_" + target]["details"]
+            for target in ci_config.WINDOWS_TARGETS
+        }
+        originals = {target: manifest["binary_sha256"] for target, manifest in manifests.items()}
+        for target, manifest in manifests.items():
+            manifest["binary_sha256"] = hashlib.sha256(signed[target]).hexdigest()
+        signature = {
+            "valid": True, "timestamped": True, "subject": "CN=Example",
+            "profile_eku": "publisher", "signer_root_sha256": "c" * 64,
+            "timestamp_root_sha256": "d" * 64,
+        }
+        evidence_files = [{
+            "path": locations[target],
+            "original_sha256": originals[target],
+            "signed_sha256": manifests[target]["binary_sha256"],
+            "signature": signature,
+        } for target in ci_config.WINDOWS_TARGETS]
         signing = {
             "service_workflow_ref": (
                 "miyako/4d-windows-signing/.github/workflows/sign-windows.yml"
@@ -219,8 +310,12 @@ class ReleaseAssetsTests(unittest.TestCase):
                 "digest": "2" * 64, "run_id": "789012",
                 "repository_id": "123456", "head_sha": self.revision, "size_in_bytes": 200,
             },
-            "unsigned_binary_sha256": unsigned_hash,
-            "binary_sha256": manifest["binary_sha256"],
+            "files": [{
+                "target": target, "path": locations[target],
+                "original_sha256": originals[target],
+                "binary_sha256": manifests[target]["binary_sha256"],
+                "signature": signature,
+            } for target in ci_config.WINDOWS_TARGETS],
             "evidence": {
                 "schema_version": 1,
                 "source": {
@@ -241,31 +336,24 @@ class ReleaseAssetsTests(unittest.TestCase):
                     "policy_ref": "miyako/4d-windows-signing@refs/heads/main",
                     "policy_sha": "b" * 40,
                 },
-                "files": [{
-                    "path": "example-cli.exe",
-                    "original_sha256": unsigned_hash,
-                    "signed_sha256": manifest["binary_sha256"],
-                    "signature": {
-                        "valid": True, "timestamped": True, "subject": "CN=Example",
-                        "profile_eku": "publisher", "signer_root_sha256": "c" * 64,
-                        "timestamp_root_sha256": "d" * 64,
-                    },
-                }],
+                "files": evidence_files,
             },
         }
-        manifest["windows_signing"] = signing
+        for manifest in manifests.values():
+            manifest["windows_signing"] = signing
         self.report["windows_signing_required"] = True
         self.report["steps"]["windows_signing"] = {"status": "passed", "details": signing}
+        self.report["assets"][0].update(
+            sha256=release_assets.sha256(archive), bytes=archive.stat().st_size)
+        self.report["artifact"] = self.report["assets"][0]
+        self.refresh_cli_assets()
         (self.root / "release-policy.json").write_text(json.dumps({
             "schema": 1, "apple_notarized_versions": [],
             "windows_authenticode_versions": ["0.1.0"],
         }))
-        self.report["assets"][0].update(
-            sha256=release_assets.sha256(archive), bytes=archive.stat().st_size)
-        self.report["artifact"] = self.report["assets"][0]
         self.save()
         with patch.dict("os.environ", {}, clear=True):
-            self.assertEqual(len(self.verify()), 2)
+            self.assertEqual(len(self.verify()), 5)
         signing["signed_artifact_metadata"]["digest"] = "0" * 64
         self.save()
         with self.assertRaisesRegex(ValueError, "artifact metadata"):
@@ -277,6 +365,7 @@ class ReleaseAssetsTests(unittest.TestCase):
             self.verify()
 
     def signed_assets(self):
+        self.refresh_cli_assets()
         name = "example-component"
         dmg = self.root / "dist" / (name + ".dmg")
         dmg.write_bytes(b"synthetic DMG, not Apple evidence")
@@ -290,7 +379,22 @@ class ReleaseAssetsTests(unittest.TestCase):
                     "sha256": self.report["artifact"]["sha256"]},
             "signedFiles": [{"path": path, "verified": True} for path in (
                 "Resources/bin/macOS/example-cli", "Libraries/lib4d-arm64.dylib")],
+            "cliAssets": {},
         }
+        for entry in self.report["cli_assets"]:
+            record = {
+                "asset": entry["asset"].split("/", 1)[1], "sha256": entry["sha256"],
+                "executable": entry["executable"],
+                "executableSHA256": entry["executable_sha256"],
+            }
+            if entry["target"] == "macos-universal":
+                record.update({
+                    "notarization": {"status": "Accepted",
+                                     "submissionUUID": "12345678-1234-4321-8765-123456789abc"},
+                    "stapled": False,
+                    "stapleReason": "Bare CLI ZIPs cannot be stapled; the DMG is notarized.",
+                })
+            proof["cliAssets"][entry["target"]] = record
         signing = dmg.with_name(name + "-signing.json")
         signing.write_text(json.dumps(proof))
         self.report["unsigned_artifact"] = {"path": "dist/" + name + ".zip", "sha256": "0" * 64}
@@ -306,7 +410,7 @@ class ReleaseAssetsTests(unittest.TestCase):
 
     def test_signed_publication_requires_proof_and_separate_final_host(self):
         signing, proof = self.signed_assets()
-        self.assertEqual(len(self.verify(signed=True)), 4)
+        self.assertEqual(len(self.verify(signed=True)), 7)
         original = copy.deepcopy(proof)
         for section, field, value in (
                 ("notarization", "status", "Rejected"), ("notarization", "submissionUUID", "bad"),

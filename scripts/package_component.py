@@ -39,29 +39,34 @@ def write_zip(stream, entries):
             archive.writestr(info, content, compresslevel=9)
 
 
-def validate_resources(component, cli):
-    mac = component / "Resources" / "bin" / "macOS" / cli
-    windows = component / "Resources" / "bin" / "Windows" / (cli + ".exe")
-    for path in (mac, windows):
-        if not path.is_file() or path.is_symlink():
-            raise ValueError(f"missing regular native resource: {path}")
-    data = mac.read_bytes()
-    if len(data) < 8 or data[:4] not in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+def _pe_machine(data, initial, label, machine, architecture):
+    if len(data) < 64 or data[:2] != b"MZ":
+        raise ValueError(initial)
+    offset = struct.unpack_from("<I", data, 0x3C)[0]
+    if (offset < 64 or len(data) < offset + 26 or data[offset:offset + 4] != b"PE\0\0"
+            or struct.unpack_from("<H", data, offset + 4)[0] != machine
+            or struct.unpack_from("<H", data, offset + 24)[0] != 0x20B):
+        raise ValueError(f"{label} must have an {architecture} PE32+ header")
+
+
+def validate_resource_data(mac, windows, windows_arm):
+    """Validate the exact bundled binaries, including the separate Windows ARM64 PE."""
+    if len(mac) < 8 or mac[:4] not in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
         raise ValueError("macOS resource must be a universal Mach-O")
-    wide = data[:4] == b"\xca\xfe\xba\xbf"
-    count = struct.unpack_from(">I", data, 4)[0]
+    wide = mac[:4] == b"\xca\xfe\xba\xbf"
+    count = struct.unpack_from(">I", mac, 4)[0]
     entry_size = 32 if wide else 20
-    if count != 2 or len(data) < 8 + count * entry_size:
+    if count != 2 or len(mac) < 8 + count * entry_size:
         raise ValueError("universal resource must contain exactly Intel and ARM slices")
     architectures = set()
     ranges = []
     for index in range(count):
         position = 8 + index * entry_size
-        cpu = struct.unpack_from(">I", data, position)[0]
-        offset, size = struct.unpack_from(">QQ" if wide else ">II", data, position + 8)
-        if (offset < 8 + count * entry_size or size < 32 or offset + size > len(data)
-                or data[offset:offset + 4] != b"\xcf\xfa\xed\xfe"
-                or struct.unpack_from("<I", data, offset + 4)[0] != cpu):
+        cpu = struct.unpack_from(">I", mac, position)[0]
+        offset, size = struct.unpack_from(">QQ" if wide else ">II", mac, position + 8)
+        if (offset < 8 + count * entry_size or size < 32 or offset + size > len(mac)
+                or mac[offset:offset + 4] != b"\xcf\xfa\xed\xfe"
+                or struct.unpack_from("<I", mac, offset + 4)[0] != cpu):
             raise ValueError("invalid Mach-O slice header or bounds")
         if any(offset < end and start < offset + size for start, end in ranges):
             raise ValueError("overlapping Mach-O slices")
@@ -69,15 +74,21 @@ def validate_resources(component, cli):
         architectures.add(cpu)
     if architectures != {0x01000007, 0x0100000C}:
         raise ValueError("macOS resource must contain x86_64 and arm64")
-    data = windows.read_bytes()
-    if len(data) < 64 or data[:2] != b"MZ":
-        raise ValueError("Windows resource must be a PE executable")
-    offset = struct.unpack_from("<I", data, 0x3C)[0]
-    if (offset < 64 or len(data) < offset + 26 or data[offset:offset + 4] != b"PE\0\0"
-            or struct.unpack_from("<H", data, offset + 4)[0] != 0x8664
-            or struct.unpack_from("<H", data, offset + 24)[0] != 0x20B):
-        raise ValueError("Windows resource must have an x64 PE32+ header")
-    return mac, windows
+    _pe_machine(windows, "Windows resource must be a PE executable",
+                "Windows resource", 0x8664, "x64")
+    _pe_machine(windows_arm, "Windows arm64 resource must be a PE executable",
+                "Windows arm64 resource", 0xAA64, "arm64")
+
+
+def validate_resources(component, cli):
+    mac = component / "Resources" / "bin" / "macOS" / cli
+    windows = component / "Resources" / "bin" / "Windows" / (cli + ".exe")
+    windows_arm = component / "Resources" / "bin" / "Windows" / "arm64" / (cli + ".exe")
+    for path in (mac, windows, windows_arm):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f"missing regular native resource: {path}")
+    validate_resource_data(mac.read_bytes(), windows.read_bytes(), windows_arm.read_bytes())
+    return mac, windows, windows_arm
 
 
 def input_diff(root, status):
@@ -224,7 +235,8 @@ def package(root=ROOT, *, repository=None, tag=None, language=None, allow_input_
         if name.startswith("Project/"):
             continue
         executable = name in (f"Resources/bin/macOS/{config['cli']}",
-                              f"Resources/bin/Windows/{config['cli']}.exe")
+                              f"Resources/bin/Windows/{config['cli']}.exe",
+                              f"Resources/bin/Windows/arm64/{config['cli']}.exe")
         library = name.startswith("Libraries/") and path.stat().st_mode & 0o111
         entries.append((prefix + name, path.read_bytes(), 0o755 if executable or library else 0o644))
     write_zip(destination, entries)

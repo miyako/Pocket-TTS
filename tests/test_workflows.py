@@ -147,6 +147,15 @@ class WorkflowTests(unittest.TestCase):
             ("bump-version", lambda d: d["jobs"]["bump"]["steps"].append({"run": "python scripts/build_cli.py"})),
             ("ci", lambda d: d["jobs"]["configuration"]["steps"].append({"run": "gh secret set NAME"})),
             ("ci", lambda d: d["jobs"]["configuration"]["steps"].append({"run": "gh release create 1.0.0"})),
+            ("ci", lambda d: next(s for s in d["jobs"]["assembly"]["steps"]
+                                if "ci_config.py cli-assets" in s.get("run", "")).update(
+                                    {"run": "python scripts/ci_config.py cli-assets"})),
+            ("ci", lambda d: next(s for s in d["jobs"]["assembly"]["steps"]
+                                if s.get("with", {}).get("name") == "cli-assets-inspection").update(
+                                    {"if": "always()"})),
+            ("ci", lambda d: next(s for s in d["jobs"]["assembly"]["steps"]
+                                if s.get("with", {}).get("name") == "cli-assets-inspection").update(
+                                    {"with": {"name": "cli-assets", "path": "build/cli-assets"}})),
         ]
         original = {name: (self.root / ".github/workflows" / (name + ".yml")).read_text()
                     for name in ("ci", "build", "bump-version")}

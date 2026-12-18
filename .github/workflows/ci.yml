@@ -118,13 +118,28 @@ jobs:
         with:
           name: cli-windows-x64
           path: build/windows-x64
-      - name: Assemble universal macOS and x64 Windows resources
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-windows-arm
+          path: build/windows-arm
+      - name: Assemble universal macOS and x64/ARM64 Windows resources
         id: assemble
         run: python scripts/ci_config.py assemble
       - uses: actions/upload-artifact@v4
         with:
           name: component-resources
           path: ${{ steps.assemble.outputs.resources }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Package labeled standalone CLI inspection archives
+        if: github.ref_type != 'tag' && !inputs.release_call
+        run: python scripts/ci_config.py cli-assets --inspection
+      - name: Retain labeled standalone CLI inspection archives
+        if: github.ref_type != 'tag' && !inputs.release_call
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-assets-inspection
+          path: build/cli-assets
           if-no-files-found: error
           retention-days: 7
       - name: Download pinned free tool4D for optional branch and PR integration tests
@@ -146,6 +161,7 @@ jobs:
           path: |
             dist/*.zip
             dist/*.acceptance.json
+            dist/UNSIGNED-INSPECTION.json
           if-no-files-found: error
           retention-days: 30
       - name: Preserve failed or successful 4D diagnostics

@@ -9,15 +9,16 @@ import subprocess
 import zipfile
 
 from build_provenance import commit, sha256, source_digest
-from ci_config import ROOT, TARGETS, load_config
+from ci_config import (CLI_ASSET_TARGETS, ROOT, TARGETS, WINDOWS_TARGETS, cli_asset_names,
+                       cli_executable_names, cli_resource_paths, load_config, read_cli_binaries, windows_policy_paths)
 from release_ref import create_tag as create_release_tag, verify as verify_tag
 from sign_release import release_policies, submission_uuid
 from test_4d import _read_json, validate_status
 
 
-def verify_windows_executable(archive, config, manifest):
+def verify_windows_executable(archive, config, manifest, target="windows-x64"):
     """Bind the final archive's Windows executable to the accepted native build."""
-    expected = config["repository"] + ".4dbase/Resources/bin/Windows/" + config["cli"] + ".exe"
+    expected = config["repository"] + ".4dbase/" + windows_policy_paths(config)[target]
     expected_hash = manifest.get("binary_sha256")
     if not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
         raise ValueError("Windows build evidence must identify the executable SHA256")
@@ -26,7 +27,7 @@ def verify_windows_executable(archive, config, manifest):
             matches = [entry for entry in packed.infolist() if entry.filename.casefold() == expected.casefold()]
             if (len(matches) != 1 or matches[0].filename != expected or matches[0].is_dir()
                     or stat.S_IFMT(matches[0].external_attr >> 16) not in (0, stat.S_IFREG)):
-                raise ValueError("final ZIP must contain exactly the configured Windows executable")
+                raise ValueError("final ZIP must contain exactly the configured Windows executable: " + target)
             digest = hashlib.sha256()
             with packed.open(matches[0]) as executable:
                 for block in iter(lambda: executable.read(1024 * 1024), b""):
@@ -37,13 +38,21 @@ def verify_windows_executable(archive, config, manifest):
         raise ValueError("final component ZIP is invalid") from error
 
 
-def verify_windows_signing(manifest, config, repository, revision):
-    signing = manifest.get("windows_signing")
+def verify_windows_signing(manifests, config, repository, revision):
+    if not isinstance(manifests, dict) or set(manifests) != set(WINDOWS_TARGETS):
+        raise ValueError("Windows signing provenance requires both native Windows manifests")
+    proof = manifests["windows-x64"].get("windows_signing")
+    if proof is None:
+        raise ValueError("Windows signing provenance is incomplete")
+    if proof is not None and any(manifest.get("windows_signing") != proof
+                                 for manifest in manifests.values()):
+        raise ValueError("Windows signing evidence differs between native Windows builds")
+    signing = proof
     if not isinstance(signing, dict) or set(signing) != {
             "service_workflow_ref", "policy_ref", "policy_sha", "unsigned_artifact_id",
             "unsigned_artifact_digest", "signed_artifact_id", "signed_artifact_digest",
             "unsigned_artifact_metadata", "signed_artifact_metadata",
-            "unsigned_binary_sha256", "binary_sha256", "evidence"}:
+            "files", "evidence"}:
         raise ValueError("Windows signing provenance is incomplete")
     service_ref = (
         "miyako/4d-windows-signing/.github/workflows/sign-windows.yml"
@@ -53,39 +62,22 @@ def verify_windows_signing(manifest, config, repository, revision):
             or signing["policy_ref"] != "miyako/4d-windows-signing@refs/heads/main"
             or not isinstance(signing["policy_sha"], str)
             or not re.fullmatch(r"[0-9a-f]{40}", signing["policy_sha"])
-            or manifest.get("binary_sha256") != signing["binary_sha256"]
-            or not re.fullmatch(r"[0-9a-f]{64}", str(signing["unsigned_binary_sha256"]))
-            or not re.fullmatch(r"[0-9a-f]{64}", str(signing["binary_sha256"]))
-            or signing["unsigned_binary_sha256"] == signing["binary_sha256"]):
+            or not re.fullmatch(r"[0-9a-f]{64}", str(signing["unsigned_artifact_digest"]))
+            or not re.fullmatch(r"[0-9a-f]{64}", str(signing["signed_artifact_digest"]))):
         raise ValueError("Windows signing proof does not bind the pinned service and binary hashes")
-    for key in ("unsigned_artifact_id", "signed_artifact_id"):
-        if not isinstance(signing[key], str) or not re.fullmatch(r"[1-9][0-9]*", signing[key]):
-            raise ValueError("Windows signing artifact IDs must be positive decimals")
-    for key in ("unsigned_artifact_digest", "signed_artifact_digest"):
-        if not isinstance(signing[key], str) or not re.fullmatch(r"[0-9a-f]{64}", signing[key]):
-            raise ValueError("Windows signing artifact digests must be SHA-256")
-    evidence = signing["evidence"]
-    source = evidence.get("source") if isinstance(evidence, dict) else None
-    expected_source = {
-        "repository": repository,
-        "workflow_ref": repository + "/.github/workflows/build.yml@refs/heads/main",
-        "service_workflow_ref": service_ref,
-        "ref": "refs/heads/main",
-        "event": "workflow_dispatch",
-        "commit": revision,
-        "artifact_id": signing["unsigned_artifact_id"],
-        "artifact_sha256": signing["unsigned_artifact_digest"],
-        "policy_ref": signing["policy_ref"],
-        "policy_sha": signing["policy_sha"],
-    }
-    if (not isinstance(evidence, dict) or evidence.get("schema_version") != 1
-            or not isinstance(source, dict)
-            or any(str(source.get(key)) != str(value) for key, value in expected_source.items())
-            or not re.fullmatch(r"[0-9]+", str(source.get("repository_id", "")))
-            or not re.fullmatch(r"[0-9]+", str(source.get("owner_id", "")))
-            or not re.fullmatch(r"[0-9]+", str(source.get("run_id", "")))
-            or not re.fullmatch(r"[1-9][0-9]*", str(source.get("run_attempt", "")))):
-        raise ValueError("central signing evidence does not match the caller workflow and dispatch")
+    source = signing["evidence"].get("source") if isinstance(signing["evidence"], dict) else None
+    if (not isinstance(source, dict)
+            or source.get("repository") != repository
+            or source.get("workflow_ref") != repository + "/.github/workflows/build.yml@refs/heads/main"
+            or source.get("ref") != "refs/heads/main"
+            or source.get("event") != "workflow_dispatch"
+            or source.get("commit") != revision
+            or source.get("service_workflow_ref") != service_ref
+            or source.get("policy_ref") != signing["policy_ref"]
+            or source.get("policy_sha") != signing["policy_sha"]
+            or str(source.get("artifact_id")) != str(signing["unsigned_artifact_id"])
+            or source.get("artifact_sha256") != signing["unsigned_artifact_digest"]):
+        raise ValueError("Windows signing proof does not bind the release workflow and runner")
     for kind in ("unsigned", "signed"):
         artifact = signing[kind + "_artifact_metadata"]
         expected = {
@@ -101,21 +93,47 @@ def verify_windows_signing(manifest, config, repository, revision):
                 or type(artifact.get("size_in_bytes")) is not int
                 or artifact["size_in_bytes"] <= 0):
             raise ValueError("Windows signing artifact metadata does not match central run outputs")
-    files = evidence.get("files")
-    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
-        raise ValueError("central signing evidence must cover exactly the configured CLI")
-    entry = files[0]
-    signature = entry.get("signature")
-    if (entry.get("path") != config["cli"] + ".exe"
-            or entry.get("original_sha256") != signing["unsigned_binary_sha256"]
-            or entry.get("signed_sha256") != signing["binary_sha256"]
-            or not isinstance(signature, dict) or signature.get("valid") is not True
-            or signature.get("timestamped") is not True
-            or not isinstance(signature.get("subject"), str) or not signature["subject"]
-            or not isinstance(signature.get("profile_eku"), str) or not signature["profile_eku"]
-            or not re.fullmatch(r"[0-9a-fA-F]{64}", str(signature.get("signer_root_sha256", "")))
-            or not re.fullmatch(r"[0-9a-fA-F]{64}", str(signature.get("timestamp_root_sha256", "")))):
-        raise ValueError("central signature evidence lacks verified publisher and timestamp details")
+    evidence_files = signing["evidence"].get("files")
+    proof_files = signing.get("files")
+    if (not isinstance(evidence_files, list) or len(evidence_files) != len(WINDOWS_TARGETS)
+            or not isinstance(proof_files, list) or len(proof_files) != len(WINDOWS_TARGETS)):
+        raise ValueError("central signing evidence must cover both configured Windows CLIs")
+    paths = windows_policy_paths(config)
+    evidence_by_path = {}
+    for entry in evidence_files:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("path"), str)
+                or entry["path"] in evidence_by_path):
+            raise ValueError("central signing evidence has duplicate or invalid file entries")
+        evidence_by_path[entry["path"]] = entry
+    if set(evidence_by_path) != set(paths.values()):
+        raise ValueError("central signing evidence file paths do not match component resources")
+    proof_by_target = {}
+    for entry in proof_files:
+        if (not isinstance(entry, dict) or entry.get("target") not in WINDOWS_TARGETS
+                or entry["target"] in proof_by_target):
+            raise ValueError("Windows signing proof does not identify each Windows target")
+        proof_by_target[entry["target"]] = entry
+    if set(proof_by_target) != set(WINDOWS_TARGETS):
+        raise ValueError("Windows signing proof does not cover both Windows targets")
+    for target in WINDOWS_TARGETS:
+        manifest = manifests[target]
+        entry = proof_by_target[target]
+        evidence = evidence_by_path[paths[target]]
+        signature = entry.get("signature")
+        if (entry.get("path") != paths[target]
+                or entry.get("original_sha256") != evidence.get("original_sha256")
+                or entry.get("binary_sha256") != evidence.get("signed_sha256")
+                or manifest.get("binary_sha256") != entry.get("binary_sha256")
+                or entry.get("target") != target
+                or evidence.get("path") != paths[target]
+                or not isinstance(signature, dict) or signature.get("valid") is not True
+                or signature.get("timestamped") is not True
+                or not isinstance(signature.get("subject"), str) or not signature["subject"]
+                or not isinstance(signature.get("profile_eku"), str) or not signature["profile_eku"]
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", str(signature.get("signer_root_sha256", "")))
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", str(signature.get("timestamp_root_sha256", "")))
+                or signature != evidence.get("signature")):
+            raise ValueError("central signature evidence lacks verified publisher and timestamp details")
     return signing
 
 
@@ -154,7 +172,85 @@ def verify_signing_proof(root, config, revision, compile_input, unsigned_hash, a
                    or any(token in ("", ".", "..") for token in path.split("/"))
                    or "\\" in path or ":" in path) for path in paths)):
         raise ValueError("signing proof paths must identify the configured CLI and native Libraries")
+    asset_names = cli_asset_names(config)
+    executable_names = cli_executable_names(config)
+    cli_assets = proof.get("cliAssets")
+    if not isinstance(cli_assets, dict) or set(cli_assets) != set(CLI_ASSET_TARGETS):
+        raise ValueError("signing proof must bind every standalone CLI asset")
+    common = {"asset", "sha256", "executable", "executableSHA256"}
+    for target in CLI_ASSET_TARGETS:
+        entry = cli_assets[target]
+        expected_keys = common | ({"notarization", "stapled", "stapleReason"}
+                                  if target == "macos-universal" else set())
+        if (not isinstance(entry, dict) or set(entry) != expected_keys
+                or entry.get("asset") != asset_names[target]
+                or entry.get("sha256") != hashes.get("dist/" + asset_names[target])
+                or entry.get("executable") != executable_names[target]
+                or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("executableSHA256", "")))):
+            raise ValueError("signing proof does not bind every standalone CLI asset hash")
+        if target == "macos-universal":
+            notarization = entry.get("notarization")
+            if (not isinstance(notarization, dict) or notarization.get("status") != "Accepted"
+                    or entry.get("stapled") is not False
+                    or not isinstance(entry.get("stapleReason"), str) or not entry["stapleReason"]):
+                raise ValueError("standalone macOS CLI ZIP requires an Accepted notarization record")
+            submission_uuid(notarization.get("submissionUUID"))
     return proof
+
+
+def verify_cli_assets(root, config, component, windows_manifests, report, assets):
+    hashes = {asset["path"]: asset["sha256"] for asset in assets}
+    component_hashes = {
+        target: hashlib.sha256(data).hexdigest()
+        for target, data in read_cli_binaries(root, config, component).items()
+    }
+    entries = report.get("cli_assets")
+    names = cli_asset_names(config)
+    executables = cli_executable_names(config)
+    resource_paths = cli_resource_paths(config)
+    if (not isinstance(entries, list) or len(entries) != len(CLI_ASSET_TARGETS)
+            or not all(isinstance(entry, dict) for entry in entries)
+            or [entry.get("target") for entry in entries] != list(CLI_ASSET_TARGETS)):
+        raise ValueError("acceptance evidence must bind every standalone CLI asset")
+    by_path = {asset["path"]: asset for asset in assets}
+    for index, target in enumerate(CLI_ASSET_TARGETS):
+        entry = entries[index]
+        path_text = "dist/" + names[target]
+        asset = by_path.get(path_text)
+        expected_keys = {
+            "target", "asset", "sha256", "bytes", "executable", "executable_sha256",
+            "source_archive_sha256", "source_resource",
+        }
+        if (set(entry) != expected_keys or entry.get("asset") != path_text
+                or asset is None or entry.get("sha256") != hashes.get(path_text)
+                or entry.get("bytes") != asset.get("bytes")
+                or entry.get("source_archive_sha256") != hashes.get("dist/" + config["repository"] + ".zip")
+                or entry.get("source_resource") != resource_paths[target]
+                or entry.get("executable") != executables[target]
+                or entry.get("executable_sha256") != component_hashes[target]
+                or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("executable_sha256", "")))):
+            raise ValueError("CLI asset provenance does not match the final component: " + target)
+        if target in WINDOWS_TARGETS and entry["executable_sha256"] != windows_manifests[target].get("binary_sha256"):
+            raise ValueError("standalone Windows CLI asset does not match the accepted native build")
+        source = root / path_text
+        try:
+            with zipfile.ZipFile(source) as packed:
+                members = packed.infolist()
+                if (len(members) != 1 or members[0].is_dir()
+                        or members[0].filename != executables[target]):
+                    raise ValueError("CLI asset ZIP must contain exactly the configured executable: " + target)
+                mode = members[0].external_attr >> 16
+                if stat.S_IFMT(mode) not in (0, stat.S_IFREG) or not mode & 0o111:
+                    raise ValueError("CLI asset ZIP must preserve the executable mode: " + target)
+                digest = hashlib.sha256()
+                with packed.open(members[0]) as executable:
+                    for block in iter(lambda: executable.read(1024 * 1024), b""):
+                        digest.update(block)
+        except zipfile.BadZipFile as error:
+            raise ValueError("standalone CLI asset is not a valid ZIP: " + target) from error
+        if digest.hexdigest() != entry["executable_sha256"]:
+            raise ValueError("standalone CLI ZIP executable does not match its provenance: " + target)
+    return {entry["target"]: entry for entry in entries}
 
 
 def verify_assets(root, repository, tag, revision, apple_signing=False):
@@ -190,7 +286,7 @@ def verify_assets(root, repository, tag, revision, apple_signing=False):
     contract = _read_json(root / "tests/host/contract.json")
     validate_status(passed("source_host"), contract, False)
     validate_status(passed("compiled_host"), contract, True)
-    for name in ("assembly", "package"):
+    for name in ("assembly", "package", "cli_assets"):
         passed(name)
     compiled = passed("compile")
     if (not isinstance(compiled, dict) or compiled.get("success") is not True
@@ -201,17 +297,18 @@ def verify_assets(root, repository, tag, revision, apple_signing=False):
                    for field in ("input_sha256", "output_sha256"))):
         raise ValueError("both compiler targets and input/output provenance are required")
     source = source_digest(root)
-    windows_manifest = None
+    windows_manifests = {}
     for target in TARGETS:
         manifest = passed("cli_test_" + target)
         if (not isinstance(manifest, dict) or manifest.get("target") != target
                 or manifest.get("execution") != "passed" or manifest.get("commit") != revision
                 or manifest.get("source_sha256") != source):
             raise ValueError("native build evidence does not match the release source: " + target)
-        if target == "windows-x64":
-            windows_manifest = manifest
+        if target in WINDOWS_TARGETS:
+            windows_manifests[target] = manifest
     name = config["repository"]
     expected = ["dist/" + name + ".zip"]
+    expected += ["dist/" + cli_asset_names(config)[target] for target in CLI_ASSET_TARGETS]
     if apple_signing:
         passed("signing")
         passed("signing_proof")
@@ -235,16 +332,19 @@ def verify_assets(root, repository, tag, revision, apple_signing=False):
                 or path.stat().st_size != asset["bytes"] or sha256(path) != asset["sha256"]):
             raise ValueError("downloaded asset does not match accepted bytes: " + path.name)
         paths.append(path)
-    verify_windows_executable(paths[0], config, passed("cli_test_windows-x64"))
+    for target in WINDOWS_TARGETS:
+        verify_windows_executable(paths[0], config, windows_manifests[target], target)
+    cli_assets = verify_cli_assets(
+        root, config, paths[0], windows_manifests, report, assets)
     windows_step = steps.get("windows_signing")
     if windows_policy:
         if not isinstance(windows_step, dict) or windows_step.get("status") != "passed":
             raise ValueError("Windows signing policy requires central signed-artifact acceptance")
-        proof = verify_windows_signing(windows_manifest, config, repository, revision)
+        proof = verify_windows_signing(windows_manifests, config, repository, revision)
         if windows_step.get("details") != proof:
             raise ValueError("Windows signing acceptance differs from the native build manifest")
     elif (not isinstance(windows_step, dict) or windows_step.get("status") != "not_run"
-          or "windows_signing" in windows_manifest):
+          or any("windows_signing" in manifest for manifest in windows_manifests.values())):
         raise ValueError("unsigned Windows policy cannot conceal signing evidence")
     if apple_signing:
         unsigned = report.get("unsigned_artifact")
@@ -256,6 +356,9 @@ def verify_assets(root, repository, tag, revision, apple_signing=False):
             root, config, revision, compiled["input_sha256"], unsigned["sha256"], assets)
         if passed("signing_proof") != proof:
             raise ValueError("accepted signing proof differs from the downloaded proof")
+        for target, entry in cli_assets.items():
+            if proof["cliAssets"][target]["executableSHA256"] != entry["executable_sha256"]:
+                raise ValueError("signing proof executable hash differs from the standalone CLI asset")
     if {path.name for path in evidence.parent.iterdir()} != {
             path.name for path in (*paths, evidence)}:
         raise ValueError("release artifact directory contains unvalidated assets")
@@ -269,13 +372,15 @@ def publish(root, repository, tag, revision, apple_signing=False, *, create_tag=
     else:
         verify_tag(root, tag, revision)
     notes = (
-        "Compiled component with universal macOS and x64 Windows CLI resources. "
+        "Compiled component with universal macOS, Windows x64 and Windows ARM64 CLI resources. "
         "Class/method source is excluded; the exact final ZIP passed compiled-host acceptance. "
+        "Standalone CLI ZIPs are packaged from the same final component resources. "
         + ("macOS CLI and native libraries are Developer ID signed; the DMG is notarized and stapled. "
            "The dependency-manager ZIP was repacked from that final mounted DMG. "
            if apple_signing else "Unsigned release; no Apple credentials were used. ")
-        + "Adjacent acceptance evidence binds the assets, source revision, native manifests and host reports. "
-        "Native Intel/Windows 4D and installed-release download checks remain separate observations.")
+        + "Adjacent acceptance evidence binds the assets, source revision, signing records, "
+        "native manifests and host reports. Native Intel/Windows 4D and installed-release "
+        "download checks remain separate observations.")
     subprocess.run(["gh", "release", "create", tag, *(str(path) for path in assets),
                     "--repo", repository, "--verify-tag", "--title", tag, "--notes", notes],
                    cwd=root, check=True)

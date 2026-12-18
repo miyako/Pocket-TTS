@@ -1,5 +1,9 @@
 {
   "schema": 1,
-  "apple_notarized_versions": [],
-  "windows_authenticode_versions": []
+  "apple_notarized_versions": [
+    "*"
+  ],
+  "windows_authenticode_versions": [
+    "*"
+  ]
 }

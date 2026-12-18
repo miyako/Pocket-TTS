@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 
-from ci_config import ROOT, TARGETS, load_config
+from ci_config import ROOT, TARGETS, WINDOWS_TARGETS, load_config
 from build_provenance import record, source_digest
 
 
@@ -28,6 +28,8 @@ def native_target():
         if os.environ.get("PROCESSOR_ARCHITEW6432", "").lower() in ("arm64", "aarch64"):
             raise ValueError("Windows ARM emulation is not a native x64 build host")
         return "windows-x64"
+    if system == "Windows" and architecture == "arm64":
+        return "windows-arm"
     raise ValueError(f"unsupported native host: {system}/{machine}")
 
 
@@ -101,7 +103,7 @@ def build(root, target, language=None, cross=False):
     if any(path.is_symlink() for path in [output, *output.parents]):
         raise ValueError("CLI build output must not traverse symlinks")
     output.mkdir(parents=True, exist_ok=True)
-    executable = output / (config["cli"] + (".exe" if target == "windows-x64" else ""))
+    executable = output / (config["cli"] + (".exe" if target in WINDOWS_TARGETS else ""))
     executable.unlink(missing_ok=True)
     env = os.environ.copy()
     original_digest = source_digest(root)
@@ -112,19 +114,30 @@ def build(root, target, language=None, cross=False):
         require_toolchain("go")
         toolchain = subprocess.run(["go", "version"], check=True, capture_output=True, text=True).stdout.strip()
         env.update(CGO_ENABLED="0", GOTOOLCHAIN="local",
-                   GOOS="windows" if target == "windows-x64" else "darwin",
-                   GOARCH="arm64" if target == "macos-arm64" else "amd64")
+                   GOOS="windows" if target in WINDOWS_TARGETS else "darwin",
+                   GOARCH="arm64" if target in ("macos-arm64", "windows-arm") else "amd64")
         commands = [["go", "build", "-trimpath", "-o", str(executable), "."]]
     elif selected == "rust":
         require_toolchain("rust")
         toolchain = subprocess.run(["rustc", "--version"], check=True, capture_output=True, text=True).stdout.strip()
         env.pop("CARGO_BUILD_TARGET", None)
         env["CARGO_TARGET_DIR"] = str(output / "cargo")
-        commands = [["cargo", "build", "--release", "--locked"]]
+        rust_target = {
+            "macos-x64": "x86_64-apple-darwin",
+            "macos-arm64": "aarch64-apple-darwin",
+            "windows-x64": "x86_64-pc-windows-msvc",
+            "windows-arm": "aarch64-pc-windows-msvc",
+        }[target]
+        commands = [["cargo", "build", "--release", "--locked", "--target", rust_target]]
     else:
-        architecture_options = (
-            ["-A", "x64"] if target == "windows-x64" else
-            ["-DCMAKE_OSX_ARCHITECTURES=" + ("arm64" if target == "macos-arm64" else "x86_64")])
+        if target in WINDOWS_TARGETS:
+            architecture_options = [
+                "-A", "ARM64" if target == "windows-arm" else "x64",
+                "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+            ]
+        else:
+            architecture_options = [
+                "-DCMAKE_OSX_ARCHITECTURES=" + ("arm64" if target == "macos-arm64" else "x86_64")]
         commands = [
             ["cmake", "-S", str(source), "-B", str(output / "cmake"),
              "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_EXTENSIONS=OFF",
@@ -141,14 +154,15 @@ def build(root, target, language=None, cross=False):
             subprocess.run(["go", "test", "-race", "-count=1", "./..."],
                            cwd=source, env=test_env, check=True, timeout=600)
         elif selected == "rust":
-            subprocess.run(["cargo", "test", "--release", "--locked"], cwd=source, env=env, check=True, timeout=600)
+            subprocess.run(["cargo", "test", "--release", "--locked", "--target", rust_target],
+                           cwd=source, env=env, check=True, timeout=600)
         elif (output / "cmake/CTestTestfile.cmake").is_file():
             subprocess.run(["ctest", "--test-dir", str(output / "cmake"), "-C", "Release",
                             "--output-on-failure", "--no-tests=error"], env=env, check=True, timeout=600)
         else:
             print("C++ native unit tests not registered; Python CLI contract tests still required")
     if selected == "rust":
-        shutil.copyfile(output / "cargo" / "release" / executable.name, executable)
+        shutil.copyfile(output / "cargo" / rust_target / "release" / executable.name, executable)
     elif selected == "cpp":
         candidates = [output / "cmake" / executable.name, output / "cmake" / "Release" / executable.name]
         built = next((path for path in candidates if path.is_file()), None)

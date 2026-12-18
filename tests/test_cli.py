@@ -9,10 +9,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 STARTERS = ROOT / "cli-starters"
-ERROR = (
-    b'{"protocol":1,"error":{"code":"invalid_arguments","message":'
-    b'"expected greet --name <non-empty UTF-8 name> or --version"}}\n'
-)
 
 
 def json_line(value):
@@ -32,6 +28,7 @@ class ContractTests:
 
         config_path = ROOT / "template.json"
         config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+        cls.version = config.get("version", "0.1.0")
         initialized = config.get("initialized", False) or (ROOT / "cli").is_dir()
         if initialized:
             configured = config.get("language")
@@ -94,7 +91,7 @@ class ContractTests:
             environment.pop("CARGO_BUILD_TARGET", None)
             environment["CARGO_TARGET_DIR"] = str(root / "target")
             built_executable = root / "target" / "release" / executable_name
-            commands = [["cargo", "build", "--release", "--offline", "--locked"]]
+            commands = [["cargo", "build", "--release", "--locked"]]
         else:
             build = root / "build"
             built_executable = build / executable_name
@@ -120,73 +117,121 @@ class ContractTests:
         if cls.language != "go":
             shutil.copy2(built_executable, cls.executable)
 
-    def assert_result(self, arguments, status, stdout, stderr):
-        result = subprocess.run(
-            [os.fspath(self.executable), *arguments], capture_output=True, timeout=10
+    def run_cli(self, arguments):
+        return subprocess.run(
+            [os.fspath(self.executable), *arguments], capture_output=True, timeout=30
         )
+
+    def assert_result(self, arguments, status, stdout, stderr):
+        result = self.run_cli(arguments)
         self.assertEqual(result.returncode, status)
         self.assertEqual(result.stdout, stdout)
         self.assertEqual(result.stderr, stderr)
 
-    def test_version(self):
-        self.assert_result(["--version"], 0, b'{"protocol":1,"version":"0.1.0"}\n', b"")
+    def parse_stream(self, stream):
+        self.assertTrue(stream.endswith(b"\n"), stream)
+        return json.loads(stream.decode("utf-8"))
 
-    def test_name(self):
-        self.assertIn(" ", str(self.executable))
-        name = '😀 "quoted" \\backslash; \'$()\''
+    def test_version(self):
         self.assert_result(
-            ["greet", "--name", name], 0,
-            json_line({"protocol": 1, "message": "Hello, " + name + "!"}), b"",
+            ["--version"], 0, json_line({"protocol": 1, "version": self.version}), b""
         )
 
-    def test_names(self):
-        names = [
-            "World", "two words", " ", " leading and trailing ",
-            "世界 café 😀", 'a"b\\c', "line\nbreak", "\t\r\b\f",
-            "".join(chr(value) for value in range(1, 32)),
-            "<>&/\u2028\u2029", "\u007f\u0080\u07ff\u0800\uffff\U0010ffff",
-            "--version", "$(echo not-executed); `echo nope`",
+    def test_dry_run_synthesis(self):
+        result = self.run_cli(
+            ["synthesize", "--text", "Contract dry run.", "--output-mode", "device", "--dry-run"]
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, b"")
+        payload = self.parse_stream(result.stdout)
+        self.assertEqual(payload["protocol"], 1)
+        self.assertIs(payload["dry_run"], True)
+        job = payload["job"]
+        self.assertRegex(job["job_id"], r"^job-[0-9]+$")
+        self.assertEqual(job["text"], "Contract dry run.")
+        self.assertEqual(job["model"], "english")
+        self.assertEqual(job["language_code"], "en")
+        self.assertEqual(job["quantization"], "f32")
+        self.assertEqual(job["allow_clone"], False)
+        self.assertEqual(job["mode"], "device")
+        self.assertEqual(job["partial_file_policy"], "delete")
+        self.assertEqual(
+            job["sampling"],
+            {
+                "temperature": None,
+                "steps": None,
+                "noise_clamp": None,
+                "eos_threshold": None,
+                "frames_after_eos": None,
+                "seed": None,
+            },
+        )
+
+    def test_text_round_trip(self):
+        texts = [
+            "two words",
+            "quote \" and \\ slash",
+            "line\nbreak and tab\there",
+            "日本語 café 😀",
+            "$(echo not-executed); `echo nope`; & % !",
+            " leading and trailing ",
         ]
-        for name in names:
-            with self.subTest(name=name):
-                self.assert_result(
-                    ["greet", "--name", name], 0,
-                    json_line({"protocol": 1, "message": "Hello, " + name + "!"}), b"",
+        for text in texts:
+            with self.subTest(text=text):
+                result = self.run_cli(
+                    ["synthesize", "--text", text, "--output-mode", "device", "--dry-run"]
                 )
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stderr, b"")
+                payload = self.parse_stream(result.stdout)
+                self.assertEqual(payload["job"]["text"], text)
 
-    def test_invalid_arguments(self):
-        cases = [
-            [], [""], ["unknown"], ["greet"], ["greet", "--name"],
-            ["greet", "--name", ""], ["greet", "World"],
-            ["greet", "--name=World"], ["greet", "--unknown", "World"],
-            ["greet", "--name", "World", "--name", "Again"],
-            ["greet", "--name", "World", "extra"],
-            ["--name", "World", "greet"], ["greet", "--version"],
-            ["--version", "extra"], ["--version", "--version"],
-            ["greet", "--name", "World", "--version"],
-            ["GREET", "--name", "World"], ["greet", "--Name", "World"],
-        ]
-        for arguments in cases:
-            with self.subTest(arguments=arguments):
-                self.assert_result(arguments, 2, b"", ERROR)
+    def test_catalog(self):
+        result = self.run_cli(["voices", "--catalog-only", "--model", "english"])
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, b"")
+        payload = self.parse_stream(result.stdout)
+        self.assertEqual(payload["protocol"], 1)
+        self.assertEqual(payload["model"], "english")
+        self.assertEqual(payload["language"], "en")
+        self.assertEqual(payload["default_voice"], "alba")
+        voices = payload["voices"]
+        self.assertIsInstance(voices, list)
+        self.assertTrue(voices)
+        for voice in voices:
+            self.assertIsInstance(voice["name"], str)
+            self.assertTrue(voice["name"])
+            self.assertEqual(voice["model"], "english")
+            self.assertEqual(voice["language"], "en")
+            self.assertIsInstance(voice["cached"], bool)
 
-    @unittest.skipUnless(os.name == "posix", "raw byte arguments require POSIX")
-    def test_malformed_utf8(self):
-        malformed = [
-            b"\x80", b"\xff", b"\xc0\xaf", b"\xc1\xbf", b"\xc2",
-            b"\xe2\x82", b"\xe2(\xa1", b"\xe0\x80\x80", b"\xed\xa0\x80",
-            b"\xf0\x80\x80\x80", b"\xf4\x90\x80\x80", b"\xf5\x80\x80\x80",
-            b"\xf8\x88\x80\x80\x80", b"valid\xfe",
-        ]
-        for value in malformed:
-            for arguments in (
-                [b"greet", b"--name", value],
-                [value, b"--name", b"World"],
-                [b"greet", value, b"World"],
-                [b"--version", value],
-            ):
-                with self.subTest(arguments=arguments):
-                    self.assert_result(arguments, 2, b"", ERROR)
+    def test_feature_failure(self):
+        self.assert_result(
+            ["synthesize", "--request", "ignored.json", "--text", "Hello"],
+            2,
+            b"",
+            json_line(
+                {
+                    "protocol": 1,
+                    "error": {
+                        "code": "invalid_argument",
+                        "message": "--request cannot be combined with synthesis convenience flags",
+                        "details": {},
+                    },
+                }
+            ),
+        )
+
+    def test_play_missing_file(self):
+        missing = Path(tempfile.gettempdir()) / "pocket-tts-cli-missing-playback.wav"
+        result = self.run_cli(["play", "--file", os.fspath(missing)])
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(result.stderr.count(b"\n"), 1)
+        payload = json.loads(result.stderr.decode("utf-8"))
+        self.assertEqual(payload["protocol"], 1)
+        self.assertEqual(payload["error"]["code"], "invalid_argument")
+        self.assertEqual(payload["error"]["details"]["field"], "file")
 
 
 class GoCLI(ContractTests, unittest.TestCase):

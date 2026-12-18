@@ -20,12 +20,12 @@ import windows_signing
 VERIFY_ARTIFACT_METADATA = windows_signing.verify_artifact_metadata
 
 
-def unsigned_pe():
+def unsigned_pe(machine=0x8664):
     data = bytearray(512)
     data[:2] = b"MZ"
     struct.pack_into("<I", data, 60, 64)
     data[64:68] = b"PE\0\0"
-    struct.pack_into("<H", data, 68, 0x8664)
+    struct.pack_into("<H", data, 68, machine)
     struct.pack_into("<H", data, 84, 240)
     struct.pack_into("<H", data, 88, 0x20B)
     struct.pack_into("<I", data, 88 + 108, 16)
@@ -49,8 +49,10 @@ class WindowsSigningTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.root = self.fixture.root
         self.binary = self.root / "build/windows-x64/example-cli.exe"
-        self.binary.parent.mkdir()
-        self.binary.write_bytes(unsigned_pe())
+        self.arm_binary = self.root / "build/windows-arm/example-cli.exe"
+        for binary, machine in ((self.binary, 0x8664), (self.arm_binary, 0xAA64)):
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(unsigned_pe(machine))
         self.revision = "a" * 40
         self.env = patch.dict(os.environ, {
             "RELEASE_SHA": self.revision,
@@ -77,6 +79,7 @@ class WindowsSigningTests(unittest.TestCase):
         metadata.start()
         self.addCleanup(metadata.stop)
         build_provenance.record(self.root, "windows-x64", self.binary, True, "test")
+        build_provenance.record(self.root, "windows-arm", self.arm_binary, True, "test")
         self.signed_dir = self.root / "build/central-signed"
 
     @staticmethod
@@ -95,13 +98,36 @@ class WindowsSigningTests(unittest.TestCase):
         }
 
     def central_artifact(self):
-        original = self.binary.read_bytes()
-        signed = signed_pe(original)
+        records = {
+            "windows-x64": "Resources/bin/Windows/example-cli.exe",
+            "windows-arm": "Resources/bin/Windows/arm64/example-cli.exe",
+        }
+        originals = {
+            "windows-x64": self.binary.read_bytes(),
+            "windows-arm": self.arm_binary.read_bytes(),
+        }
+        signed = {target: signed_pe(data) for target, data in originals.items()}
         self.signed_dir.mkdir(parents=True)
-        (self.signed_dir / "original").mkdir()
-        (self.signed_dir / "signed").mkdir()
-        (self.signed_dir / "original/example-cli.exe").write_bytes(original)
-        (self.signed_dir / "signed/example-cli.exe").write_bytes(signed)
+        files = []
+        for target, location in records.items():
+            original = originals[target]
+            for kind in ("original", "signed"):
+                path = self.signed_dir / kind / location
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(original if kind == "original" else signed[target])
+            files.append({
+                "path": location,
+                "original_sha256": self.sha256(original),
+                "signed_sha256": self.sha256(signed[target]),
+                "signature": {
+                    "valid": True,
+                    "timestamped": True,
+                    "subject": "CN=Example",
+                    "profile_eku": "publisher",
+                    "signer_root_sha256": "c" * 64,
+                    "timestamp_root_sha256": "d" * 64,
+                },
+            })
         source = {
             "repository": "owner/example-component",
             "repository_id": "123456",
@@ -120,23 +146,7 @@ class WindowsSigningTests(unittest.TestCase):
             "policy_ref": "miyako/4d-windows-signing@refs/heads/main",
             "policy_sha": "b" * 40,
         }
-        evidence = {
-            "schema_version": 1,
-            "source": source,
-            "files": [{
-                "path": "example-cli.exe",
-                "original_sha256": self.sha256(original),
-                "signed_sha256": self.sha256(signed),
-                "signature": {
-                    "valid": True,
-                    "timestamped": True,
-                    "subject": "CN=Example",
-                    "profile_eku": "publisher",
-                    "signer_root_sha256": "c" * 64,
-                    "timestamp_root_sha256": "d" * 64,
-                },
-            }],
-        }
+        evidence = {"schema_version": 1, "source": source, "files": files}
         (self.signed_dir / "evidence.json").write_text(json.dumps(evidence))
         return evidence, signed
 
@@ -145,16 +155,57 @@ class WindowsSigningTests(unittest.TestCase):
         with patch.object(windows_signing, "verify_signature") as signature, \
                 patch.object(windows_signing, "smoke_test") as smoke:
             windows_signing.finalize(self.root, self.signed_dir)
-        signature.assert_called_once_with(self.signed_dir / "signed/example-cli.exe", "CN=Example")
-        smoke.assert_called_once()
-        self.assertEqual(self.binary.read_bytes(), signed)
+        self.assertEqual(signature.call_count, 2)
+        self.assertEqual(smoke.call_count, 2)
+        self.assertEqual(self.binary.read_bytes(), signed["windows-x64"])
+        self.assertEqual(self.arm_binary.read_bytes(), signed["windows-arm"])
         manifest = build_provenance.verify(self.root, "windows-x64", self.binary)
         self.assertEqual(manifest["windows_signing"]["evidence"], evidence)
-        self.assertEqual(manifest["windows_signing"]["unsigned_binary_sha256"],
-                         self.sha256((self.signed_dir / "original/example-cli.exe").read_bytes()))
-        self.assertEqual(manifest["windows_signing"]["signed_artifact_id"], "456789")
-        self.assertEqual(manifest["windows_signing"]["signed_artifact_metadata"]["size_in_bytes"], 200)
-        self.assertEqual(manifest["binary_sha256"], self.sha256(signed))
+        proof = manifest["windows_signing"]
+        file_record = next(item for item in proof["files"] if item["target"] == "windows-x64")
+        self.assertEqual(file_record["original_sha256"],
+                         self.sha256((self.signed_dir / "original/Resources/bin/Windows/example-cli.exe").read_bytes()))
+        self.assertEqual(proof["signed_artifact_id"], "456789")
+        self.assertEqual(proof["signed_artifact_metadata"]["size_in_bytes"], 200)
+        self.assertEqual(manifest["binary_sha256"], self.sha256(signed["windows-x64"]))
+        arm_manifest = build_provenance.verify(self.root, "windows-arm", self.arm_binary)
+        self.assertEqual(arm_manifest["windows_signing"], proof)
+        self.assertEqual(arm_manifest["binary_sha256"], self.sha256(signed["windows-arm"]))
+
+    def test_snapshot_stages_only_both_policy_relative_executables(self):
+        windows_signing.snapshot(self.root)
+        backup = self.root / "build/windows-unsigned"
+        files = sorted(path.relative_to(backup).as_posix()
+                       for path in backup.rglob("*") if path.is_file())
+        self.assertEqual(files, [
+            "Resources/bin/Windows/arm64/example-cli.exe",
+            "Resources/bin/Windows/example-cli.exe",
+        ])
+        self.assertEqual((backup / files[0]).read_bytes(), unsigned_pe(0xAA64))
+        self.assertEqual((backup / files[1]).read_bytes(), unsigned_pe())
+
+    def test_target_finalize_updates_only_its_native_manifest(self):
+        self.central_artifact()
+        x64_manifest = self.binary.with_name("build-manifest.json")
+        before = x64_manifest.read_bytes()
+        with patch.object(windows_signing, "verify_signature") as signature, \
+                patch.object(windows_signing, "smoke_test") as smoke:
+            windows_signing.finalize(self.root, self.signed_dir, target="windows-arm")
+        self.assertEqual(signature.call_count, 2)
+        smoke.assert_called_once()
+        self.assertEqual(smoke.call_args.args[0], self.arm_binary)
+        self.assertEqual(self.binary.read_bytes(), unsigned_pe())
+        self.assertEqual(x64_manifest.read_bytes(), before)
+        self.assertEqual(self.arm_binary.read_bytes(), signed_pe(unsigned_pe(0xAA64)))
+        arm_manifest = build_provenance.verify(self.root, "windows-arm", self.arm_binary)
+        self.assertIn("windows_signing", arm_manifest)
+        self.assertEqual(
+            arm_manifest["binary_sha256"], self.sha256(self.arm_binary.read_bytes()))
+        backup = self.root / "build/windows-unsigned"
+        self.assertTrue((backup / "Resources/bin/Windows/arm64/example-cli.exe").is_file())
+        self.assertFalse((backup / "Resources/bin/Windows/example-cli.exe").exists())
+        self.assertTrue((backup / "manifests/windows-arm/build-manifest.json").is_file())
+        self.assertFalse((backup / "manifests/windows-x64").exists())
 
     def test_central_evidence_must_match_repository_event_run_and_artifacts(self):
         evidence, _ = self.central_artifact()
@@ -176,13 +227,13 @@ class WindowsSigningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected or missing files"):
             windows_signing.finalize(self.root, self.signed_dir)
         extra.unlink()
-        (self.signed_dir / "original/example-cli.exe").write_bytes(b"changed")
+        (self.signed_dir / "original/Resources/bin/Windows/example-cli.exe").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "exact native Windows build"):
             windows_signing.finalize(self.root, self.signed_dir)
 
     def test_payload_change_or_manifest_tampering_is_rejected(self):
         self.central_artifact()
-        signed = self.signed_dir / "signed/example-cli.exe"
+        signed = self.signed_dir / "signed/Resources/bin/Windows/example-cli.exe"
         changed = bytearray(signed.read_bytes())
         changed[300] ^= 1
         signed.write_bytes(changed)
@@ -218,9 +269,12 @@ class WindowsSigningTests(unittest.TestCase):
     def test_unsigned_policy_is_an_explicit_noop(self):
         with patch.dict(os.environ, {"WINDOWS_SIGNING": "false"}):
             manifest = self.binary.with_name("build-manifest.json").read_bytes()
+            arm_manifest = self.arm_binary.with_name("build-manifest.json").read_bytes()
             windows_signing.finalize(self.root)
         self.assertEqual(self.binary.read_bytes(), unsigned_pe())
+        self.assertEqual(self.arm_binary.read_bytes(), unsigned_pe(0xAA64))
         self.assertEqual(self.binary.with_name("build-manifest.json").read_bytes(), manifest)
+        self.assertEqual(self.arm_binary.with_name("build-manifest.json").read_bytes(), arm_manifest)
         with patch.dict(os.environ, {"WINDOWS_SIGNING": "false"}):
             with self.assertRaisesRegex(ValueError, "not authorized"):
                 windows_signing.finalize(self.root, self.root / "elsewhere")
@@ -263,7 +317,7 @@ class WindowsSigningTests(unittest.TestCase):
 
     def test_malformed_pe_signature_is_rejected(self):
         self.central_artifact()
-        signed = self.signed_dir / "signed/example-cli.exe"
+        signed = self.signed_dir / "signed/Resources/bin/Windows/example-cli.exe"
         data = bytearray(signed.read_bytes())
         struct.pack_into("<I", data, 512 + 4, 1)
         signed.write_bytes(data)

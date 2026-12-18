@@ -1,0 +1,35 @@
+Pocket TTS predefined voice licensing
+
+The model weights are licensed CC-BY-4.0, but voice recordings are separate
+works with their own terms. The component reports the licence it knows for each
+built-in voice in the `voices` result (`license` and `license_url` fields) and
+links to the full upstream catalogue in `PocketTTS-Voice-Licenses-README.md`.
+
+English voices in v0.1.0:
+
+  cosette            Expresso dataset             CC-BY-NC-4.0 (non-commercial)
+  jean               EARS dataset                 CC-BY-NC-4.0 (non-commercial)
+  marius, javert     Unmute voice donations       CC0-1.0
+  bill_boerst, peter_yearsley,
+  stuart_bell, caro_davy
+                      Voice-Zero / LibriVox        CC0-1.0
+  alba                Alba MacKenna                CC-BY-4.0
+  anna, vera, fantine, charles, paul,
+  eponine, azelma, george, mary, jane,
+  michael, eve        VCTK                         CC-BY-4.0
+
+Other built-in languages:
+
+  giovanni, lola, juergen, rafael
+                      kyutai/pocket-tts repository CC-BY-4.0
+  daan                CML-TTS                      CC-BY-4.0
+  estelle             Unmute / Kyutai recording   CC0-1.0
+
+`kyutai/tts-voices` publishes the source material and dataset-level terms at
+https://huggingface.co/kyutai/tts-voices. Voice cloning, custom voice recordings
+and exported voice states are user-supplied data; users must confirm they have
+the necessary rights and consents. Voice impersonation or cloning without
+explicit lawful consent is prohibited by the upstream model terms.
+
+These notes summarise the upstream voice catalogue at the time of the 0.1.0
+release and are not a substitute for the upstream terms or legal advice.

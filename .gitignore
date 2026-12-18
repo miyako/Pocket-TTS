@@ -4,6 +4,7 @@ build/
 dist/
 cli/target/
 cli/build/
+.cargo-home/
 component/*/DerivedData/
 component/*/Project/DerivedData/
 component/*/Libraries/lib4d-*
@@ -14,3 +15,5 @@ component/*/Resources/bin/
 .DS_Store
 .tools/
 .initialize-*/
+tooling/compiler/Project/DerivedData/
+tooling/compiler/Project/Sources/catalog.4DCatalog

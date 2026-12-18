@@ -35,12 +35,12 @@ def synthetic_universal():
     return bytes(result)
 
 
-def synthetic_pe():
+def synthetic_pe(machine=0x8664):
     result = bytearray(128)
     result[:2] = b"MZ"
     struct.pack_into("<I", result, 0x3C, 64)
     result[64:68] = b"PE\0\0"
-    struct.pack_into("<H", result, 68, 0x8664)
+    struct.pack_into("<H", result, 68, machine)
     struct.pack_into("<H", result, 88, 0x20B)
     return bytes(result)
 
@@ -115,7 +115,9 @@ class DeliveryTests(unittest.TestCase):
         (documentation / "Example.md").write_text("Documentation\n", encoding="utf-8")
         self.mac = self.component / "Resources" / "bin" / "macOS" / "example-cli"
         self.windows = self.component / "Resources" / "bin" / "Windows" / "example-cli.exe"
-        for path, content in ((self.mac, synthetic_universal()), (self.windows, synthetic_pe())):
+        self.windows_arm = self.component / "Resources" / "bin" / "Windows" / "arm64" / "example-cli.exe"
+        for path, content in ((self.mac, synthetic_universal()), (self.windows, synthetic_pe()),
+                              (self.windows_arm, synthetic_pe(0xAA64))):
             path.parent.mkdir(parents=True)
             path.write_bytes(content)
         resources = self.component / "Resources"
@@ -165,16 +167,17 @@ class DeliveryTests(unittest.TestCase):
             entries = ci_config.matrix(ci_config.load_config(self.root))["include"]
             self.assertEqual([entry["target"] for entry in entries], list(ci_config.TARGETS))
             self.assertEqual([entry["runner"] for entry in entries],
-                             ["macos-15-intel", "macos-26", "windows-2022"])
+                             ["macos-15-intel", "macos-26", "windows-2022", "windows-11-arm"])
             self.assertEqual({entry["language"] for entry in entries}, {language})
 
     def test_assembly_verifies_each_architecture_after_the_file(self):
         inputs = []
         for target in ci_config.TARGETS:
-            filename = self.config["cli"] + (".exe" if target == "windows-x64" else "")
+            filename = self.config["cli"] + (".exe" if target in ci_config.WINDOWS_TARGETS else "")
             path = self.root / "build" / target / filename
             path.parent.mkdir()
-            path.write_bytes(synthetic_pe() if target == "windows-x64" else b"mock native slice")
+            path.write_bytes(synthetic_pe(0xAA64) if target == "windows-arm" else
+                             synthetic_pe() if target == "windows-x64" else b"mock native slice")
             record(self.root, target, path, True, "synthetic test")
             inputs.append(path)
         (self.root / "assets").mkdir()
@@ -191,6 +194,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(destination, self.mac.parent.parent)
         self.assertEqual(self.mac.stat().st_mode & 0o777, 0o755)
         self.assertEqual(self.windows.read_bytes(), inputs[2].read_bytes())
+        self.assertEqual(self.windows_arm.read_bytes(), inputs[3].read_bytes())
         for name in ("logo.png", "logo.svg"):
             self.assertEqual((destination.parent / name).read_bytes(), (ROOT / "assets" / name).read_bytes())
 
@@ -208,6 +212,53 @@ class DeliveryTests(unittest.TestCase):
                 with zipfile.ZipFile(io.BytesIO(packed.read(project_name))) as project:
                     self.assertIn("Project/" + self.config["repository"] + ".4DProject",
                                   project.namelist())
+
+    def test_standalone_cli_assets_preserve_resources_and_mark_inspection(self):
+        archive = self.package()
+        destination = self.root / "build" / "cli-assets"
+        with patch("build_provenance.commit", return_value="e" * 40):
+            records = ci_config.package_cli_assets(
+                self.root, self.config, archive, destination, inspection=True)
+        names = ci_config.cli_asset_names(self.config)
+        executables = ci_config.cli_executable_names(self.config)
+        resources = ci_config.cli_resource_paths(self.config)
+        expected = {
+            "macos-universal": (self.mac, resources["macos-universal"]),
+            "windows-x64": (self.windows, resources["windows-x64"]),
+            "windows-arm": (self.windows_arm, resources["windows-arm"]),
+        }
+        self.assertEqual([record["target"] for record in records],
+                         list(ci_config.CLI_ASSET_TARGETS))
+        for record in records:
+            target = record["target"]
+            resource, relative = expected[target]
+            data = resource.read_bytes()
+            self.assertEqual(record["asset"], names[target])
+            self.assertEqual(record["executable"], executables[target])
+            self.assertEqual(record["source_resource"], relative)
+            self.assertEqual(record["executable_sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(record["sha256"], hashlib.sha256(
+                (destination / names[target]).read_bytes()).hexdigest())
+            with zipfile.ZipFile(destination / names[target]) as packed:
+                self.assertEqual(packed.namelist(), [executables[target]])
+                self.assertEqual(packed.read(executables[target]), data)
+                self.assertTrue(packed.getinfo(executables[target]).external_attr >> 16 & 0o111)
+        marker = json.loads((destination / "UNSIGNED-INSPECTION.json").read_text())
+        self.assertTrue(marker["inspection"])
+        self.assertTrue(marker["unsigned"])
+        self.assertFalse(marker["publishable"])
+        self.assertEqual(marker["commit"], "e" * 40)
+        self.assertEqual(marker["assets"], records)
+        with self.assertRaisesRegex(ValueError, "inspection marker"):
+            ci_config.package_cli_assets(
+                self.root, self.config, archive, destination, inspection=False)
+        marker_path = destination / "UNSIGNED-INSPECTION.json"
+        marker_path.unlink()
+        (self.root / "marker-target").write_text("not a marker")
+        marker_path.symlink_to(self.root / "marker-target")
+        with self.assertRaisesRegex(ValueError, "must not be a symlink"):
+            ci_config.package_cli_assets(
+                self.root, self.config, archive, destination, inspection=True)
 
     def test_wrong_repository(self):
         with self.assertRaisesRegex(ValueError, "actual repository"):
@@ -265,7 +316,7 @@ class DeliveryTests(unittest.TestCase):
                 ci_config.load_config(self.root)
 
     def test_missing_resources(self):
-        for resource in (self.mac, self.windows):
+        for resource in (self.mac, self.windows, self.windows_arm):
             content = resource.read_bytes()
             resource.unlink()
             with self.assertRaisesRegex(ValueError, "missing regular native resource"):
@@ -348,7 +399,7 @@ class DeliveryTests(unittest.TestCase):
             self.root / "template.json", self.root / "package.json", self.root / "LICENSE",
             self.project, self.project.parent / "Sources" / "settings.4DSettings",
             self.component / "Documentation" / "Classes" / "Example.md",
-            self.mac, self.windows, self.component / "Resources" / "logo.svg",
+            self.mac, self.windows, self.windows_arm, self.component / "Resources" / "logo.svg",
         ]
         for path in paths:
             original = path.read_bytes()

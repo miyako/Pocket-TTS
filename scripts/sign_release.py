@@ -32,7 +32,7 @@ import tempfile
 import uuid
 import zipfile
 
-from ci_config import ROOT, SEMVER, load_config
+from ci_config import CLI_ASSET_TARGETS, ROOT, SEMVER, load_config, package_cli_assets
 import package_component
 
 
@@ -386,7 +386,7 @@ def submission_uuid(value):
     return str(parsed)
 
 
-def notarize(commands, dmg, secrets):
+def notarize(commands, dmg, secrets, *, label="DMG", staple=True):
     command_error = None
     try:
         out, _ = commands.run("notarytool submit", [
@@ -432,8 +432,9 @@ def notarize(commands, dmg, secrets):
         raise SigningError(redact(prefix + "notarytool: status is not Accepted; " + "; ".join(details), secrets))
     if command_error:
         raise command_error
-    commands.run("DMG staple", [XCRUN, "stapler", "staple", dmg])
-    commands.run("DMG staple validate", [XCRUN, "stapler", "validate", dmg])
+    if staple:
+        commands.run(label + " staple", [XCRUN, "stapler", "staple", dmg])
+        commands.run(label + " staple validate", [XCRUN, "stapler", "validate", dmg])
     return identifier
 
 
@@ -566,6 +567,28 @@ def sign_release(root=ROOT, env=None, *, require_apple_signing=False):
             identifier = notarize(commands, dmg, secrets)
             signature(commands, dmg, secrets["NOTARYTOOL_TEAM_ID"], runtime=False)
             final_zip = zip_from_mount(commands, dmg, scratch, staged, relative_paths, secrets, config)
+            cli_directory = scratch / "cli-assets"
+            cli_assets = package_cli_assets(
+                root, config, final_zip, cli_directory, inspection=False)
+            cli_entries = {}
+            for asset in cli_assets:
+                target = asset["target"]
+                entry = {
+                    "asset": asset["asset"],
+                    "sha256": asset["sha256"],
+                    "executable": asset["executable"],
+                    "executableSHA256": asset["executable_sha256"],
+                }
+                if target == "macos-universal":
+                    cli_identifier = notarize(
+                        commands, cli_directory / asset["asset"], secrets,
+                        label="CLI ZIP", staple=False)
+                    entry["notarization"] = {
+                        "status": "Accepted", "submissionUUID": cli_identifier}
+                    entry["stapled"] = False
+                    entry["stapleReason"] = (
+                        "Bare CLI ZIPs cannot be stapled; the DMG is the notarized and stapled container.")
+                cli_entries[target] = entry
             proof = {
                 "schema": 1, "version": config["version"], "sourceSHA": source_sha.lower(),
                 "releaseTag": tag,
@@ -575,6 +598,7 @@ def sign_release(root=ROOT, env=None, *, require_apple_signing=False):
                 "dmg": {"stapled": True, "validated": True, "sha256": sha256(dmg)},
                 "zip": {"sha256": sha256(final_zip), "stapled": False,
                         "notarizedViaDMG": True, "origin": "final-mounted-accepted-DMG"},
+                "cliAssets": cli_entries,
                 "hostValidation": "required-after-signing",
             }
             proof_file = scratch / (config["repository"] + "-signing.json")
@@ -587,8 +611,10 @@ def sign_release(root=ROOT, env=None, *, require_apple_signing=False):
             raise SigningError(redact("; ".join(([str(failure)] if failure else []) + cleanup), secrets))
         if sha256(unsigned) != unsigned_hash:
             raise SigningError("unsigned input ZIP changed during signing")
-        artifacts = [(source.name, source.read_bytes(), stat.S_IMODE(source.stat().st_mode))
-                     for source in (dmg, proof_file, final_zip)]
+        artifacts = [
+            (source.name, source.read_bytes(), stat.S_IMODE(source.stat().st_mode))
+            for source in (dmg, proof_file, *(cli_directory / item["asset"] for item in cli_assets), final_zip)
+        ]
     # No intermediate certificate/keychain/mount/workspace remains at delivery.
     pending = []
     try:

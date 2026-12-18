@@ -1,0 +1,1003 @@
+{
+	"_method_": {},
+	"cs.Pocket": {
+		"_Job": {
+			"new()": {
+				"Syntax": "**.new**( *id* : Text; *mode* : Text; *statusFile* : 4D.File; *cancelFile* : 4D.File; *worker* : 4D.SystemWorker; *timeout* : Real )",
+				"Params": [
+					[
+						"id",
+						"Text",
+						"->"
+					],
+					[
+						"mode",
+						"Text",
+						"->"
+					],
+					[
+						"statusFile",
+						"4D.File",
+						"->"
+					],
+					[
+						"cancelFile",
+						"4D.File",
+						"->"
+					],
+					[
+						"worker",
+						"4D.SystemWorker",
+						"->"
+					],
+					[
+						"timeout",
+						"Real",
+						"->"
+					]
+				],
+				"Summary": ""
+			}
+		},
+		"_CLI": {
+			"new()": {
+				"Syntax": "**.new**( *executableName* : Text; *target* : Text )",
+				"Params": [
+					[
+						"executableName",
+						"Text",
+						"->"
+					],
+					[
+						"target",
+						"Text",
+						"->"
+					]
+				],
+				"Summary": ""
+			}
+		},
+		"TTS": {
+			"new()": {
+				"Syntax": "**.new**( *options* : Variant )",
+				"Params": [
+					[
+						"options",
+						"Variant",
+						"->"
+					]
+				],
+				"Summary": ""
+			}
+		}
+	},
+	"_Job": {
+		"result()": {
+			"Syntax": "**.result**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"stop()": {
+			"Syntax": "**.stop**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"isFinished()": {
+			"Syntax": "**.isFinished**()->finished : Boolean",
+			"Params": [
+				[
+					"finished",
+					"Boolean",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"cancel()": {
+			"Syntax": "**.cancel**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"wait()": {
+			"Syntax": "**.wait**( *timeout* : Real )->result : Object",
+			"Params": [
+				[
+					"timeout",
+					"Real",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"status()": {
+			"Syntax": "**.status**()->status : Object",
+			"Params": [
+				[
+					"status",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"ok": {
+			"Syntax": "ok : Boolean"
+		},
+		"mode": {
+			"Syntax": "mode : Text"
+		},
+		"id": {
+			"Syntax": "id : Text"
+		},
+		"value": {
+			"Syntax": "value : Object"
+		},
+		"error": {
+			"Syntax": "error : Object"
+		}
+	},
+	"_Process": {
+		"launch()": {
+			"Syntax": "**.launch**( *file* : 4D.File; *arguments* : Collection; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"file",
+					"4D.File",
+					"->"
+				],
+				[
+					"arguments",
+					"Collection",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"execute()": {
+			"Syntax": "**.execute**( *file* : 4D.File; *arguments* : Collection; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"file",
+					"4D.File",
+					"->"
+				],
+				[
+					"arguments",
+					"Collection",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"quote()": {
+			"Syntax": "**.quote**( *argument* : Text )->quoted : Text",
+			"Params": [
+				[
+					"argument",
+					"Text",
+					"->"
+				],
+				[
+					"quoted",
+					"Text",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"command()": {
+			"Syntax": "**.command**( *file* : 4D.File; *arguments* : Collection )->result : Object",
+			"Params": [
+				[
+					"file",
+					"4D.File",
+					"->"
+				],
+				[
+					"arguments",
+					"Collection",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		}
+	},
+	"_CLI": {
+		"launch()": {
+			"Syntax": "**.launch**( *arguments* : Collection; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"arguments",
+					"Collection",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"execute()": {
+			"Syntax": "**.execute**( *arguments* : Collection; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"arguments",
+					"Collection",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"resolve()": {
+			"Syntax": "**.resolve**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"get compiled()": {
+			"Syntax": "**.get compiled**()->compiled : Boolean",
+			"Params": [
+				[
+					"compiled",
+					"Boolean",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"target": {
+			"Syntax": "target : Text"
+		},
+		"executableName": {
+			"Syntax": "executableName : Text"
+		}
+	},
+	"TTS": {
+		"terminate()": {
+			"Syntax": "**.terminate**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"validate()": {
+			"Syntax": "**.validate**( *text* : Text; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"text",
+					"Text",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"play()": {
+			"Syntax": "**.play**( *file* : 4D.File; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"file",
+					"4D.File",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"synthesize()": {
+			"Syntax": "**.synthesize**( *text* : Text; *file* : 4D.File; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"text",
+					"Text",
+					"->"
+				],
+				[
+					"file",
+					"4D.File",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"speakAndRecord()": {
+			"Syntax": "**.speakAndRecord**( *text* : Text; *file* : 4D.File; *options* : Object )->job : cs.Pocket._Job",
+			"Params": [
+				[
+					"text",
+					"Text",
+					"->"
+				],
+				[
+					"file",
+					"4D.File",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"job",
+					"cs.Pocket._Job",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"speakToFile()": {
+			"Syntax": "**.speakToFile**( *text* : Text; *file* : 4D.File; *options* : Object )->job : cs.Pocket._Job",
+			"Params": [
+				[
+					"text",
+					"Text",
+					"->"
+				],
+				[
+					"file",
+					"4D.File",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"job",
+					"cs.Pocket._Job",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"speak()": {
+			"Syntax": "**.speak**( *text* : Text; *options* : Object )->job : Object",
+			"Params": [
+				[
+					"text",
+					"Text",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"job",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"stop()": {
+			"Syntax": "**.stop**( *jobID* : Text )->result : Object",
+			"Params": [
+				[
+					"jobID",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"getStatus()": {
+			"Syntax": "**.getStatus**( *jobID* : Text )->result : Object",
+			"Params": [
+				[
+					"jobID",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"clearModelCache()": {
+			"Syntax": "**.clearModelCache**( *model* : Text )->result : Object",
+			"Params": [
+				[
+					"model",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"exportVoice()": {
+			"Syntax": "**.exportVoice**( *voice* : Variant; *file* : 4D.File; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"voice",
+					"Variant",
+					"->"
+				],
+				[
+					"file",
+					"4D.File",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"downloadModel()": {
+			"Syntax": "**.downloadModel**( *model* : Text; *options* : Object )->result : Object",
+			"Params": [
+				[
+					"model",
+					"Text",
+					"->"
+				],
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"doctor()": {
+			"Syntax": "**.doctor**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"listModels()": {
+			"Syntax": "**.listModels**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"isModelCached()": {
+			"Syntax": "**.isModelCached**( *model* : Text )->result : Object",
+			"Params": [
+				[
+					"model",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setRate()": {
+			"Syntax": "**.setRate**( *rate* : Real )->result : Object",
+			"Params": [
+				[
+					"rate",
+					"Real",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"listDevices()": {
+			"Syntax": "**.listDevices**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"version()": {
+			"Syntax": "**.version**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setModel()": {
+			"Syntax": "**.setModel**( *model* : Text )->result : Object",
+			"Params": [
+				[
+					"model",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setEosThreshold()": {
+			"Syntax": "**.setEosThreshold**( *threshold* : Variant )->result : Object",
+			"Params": [
+				[
+					"threshold",
+					"Variant",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setTemperature()": {
+			"Syntax": "**.setTemperature**( *temperature* : Variant )->result : Object",
+			"Params": [
+				[
+					"temperature",
+					"Variant",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setAllowVoiceCloning()": {
+			"Syntax": "**.setAllowVoiceCloning**( *allow* : Boolean )->result : Object",
+			"Params": [
+				[
+					"allow",
+					"Boolean",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setSampling()": {
+			"Syntax": "**.setSampling**( *sampling* : Object )->result : Object",
+			"Params": [
+				[
+					"sampling",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setOffline()": {
+			"Syntax": "**.setOffline**( *offline* : Boolean )->result : Object",
+			"Params": [
+				[
+					"offline",
+					"Boolean",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setStateFolder()": {
+			"Syntax": "**.setStateFolder**( *folder* : 4D.Folder )->result : Object",
+			"Params": [
+				[
+					"folder",
+					"4D.Folder",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"listVoices()": {
+			"Syntax": "**.listVoices**( *options* : Object )->result : Object",
+			"Params": [
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setFramesAfterEos()": {
+			"Syntax": "**.setFramesAfterEos**( *frames* : Variant )->result : Object",
+			"Params": [
+				[
+					"frames",
+					"Variant",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setDevice()": {
+			"Syntax": "**.setDevice**( *deviceID* : Text )->result : Object",
+			"Params": [
+				[
+					"deviceID",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setSeed()": {
+			"Syntax": "**.setSeed**( *seed* : Variant )->result : Object",
+			"Params": [
+				[
+					"seed",
+					"Variant",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setCacheFolder()": {
+			"Syntax": "**.setCacheFolder**( *folder* : 4D.Folder )->result : Object",
+			"Params": [
+				[
+					"folder",
+					"4D.Folder",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setSamplerDecodeSteps()": {
+			"Syntax": "**.setSamplerDecodeSteps**( *steps* : Variant )->result : Object",
+			"Params": [
+				[
+					"steps",
+					"Variant",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setQuantization()": {
+			"Syntax": "**.setQuantization**( *value* : Text )->result : Object",
+			"Params": [
+				[
+					"value",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setVoice()": {
+			"Syntax": "**.setVoice**( *voice* : Text )->result : Object",
+			"Params": [
+				[
+					"voice",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setThreads()": {
+			"Syntax": "**.setThreads**( *count* : Integer )->result : Object",
+			"Params": [
+				[
+					"count",
+					"Integer",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setTimeout()": {
+			"Syntax": "**.setTimeout**( *timeout* : Integer )->result : Object",
+			"Params": [
+				[
+					"timeout",
+					"Integer",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setNoiseClamp()": {
+			"Syntax": "**.setNoiseClamp**( *clamp* : Variant )->result : Object",
+			"Params": [
+				[
+					"clamp",
+					"Variant",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setBackend()": {
+			"Syntax": "**.setBackend**( *backend* : Text )->result : Object",
+			"Params": [
+				[
+					"backend",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"stopAll()": {
+			"Syntax": "**.stopAll**()->result : Object",
+			"Params": [
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"configure()": {
+			"Syntax": "**.configure**( *options* : Object )->result : Object",
+			"Params": [
+				[
+					"options",
+					"Object",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"setLanguage()": {
+			"Syntax": "**.setLanguage**( *language* : Text )->result : Object",
+			"Params": [
+				[
+					"language",
+					"Text",
+					"->"
+				],
+				[
+					"result",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"configurationError": {
+			"Syntax": "configurationError : Object"
+		},
+		"settings": {
+			"Syntax": "settings : Object"
+		}
+	}
+}

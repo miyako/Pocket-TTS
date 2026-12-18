@@ -20,9 +20,140 @@ from initialize import validate as validate_initialization
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = ("macos-x64", "macos-arm64", "windows-x64")
+TARGETS = ("macos-x64", "macos-arm64", "windows-x64", "windows-arm")
+WINDOWS_TARGETS = ("windows-x64", "windows-arm")
+CLI_ASSET_TARGETS = ("macos-universal", "windows-x64", "windows-arm")
 TOOL4D_DOWNLOAD_HOSTS = {"resources-download.4d.com", "builds2.4d.com"}
 SEMVER = r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+
+
+def windows_policy_paths(config):
+    return {
+        "windows-x64": "Resources/bin/Windows/" + config["cli"] + ".exe",
+        "windows-arm": "Resources/bin/Windows/arm64/" + config["cli"] + ".exe",
+    }
+
+
+def cli_resource_paths(config):
+    return {
+        "macos-universal": "Resources/bin/macOS/" + config["cli"],
+        **windows_policy_paths(config),
+    }
+
+
+def cli_executable_names(config):
+    names = {"macos-universal": config["cli"]}
+    for target in WINDOWS_TARGETS:
+        names[target] = config["cli"] + ".exe"
+    return names
+
+
+def cli_asset_names(config):
+    return {
+        "macos-universal": config["cli"] + "-macos-universal.zip",
+        "windows-x64": config["cli"] + "-windows-x64.zip",
+        "windows-arm": config["cli"] + "-windows-arm.zip",
+    }
+
+
+def read_cli_binaries(root, config, source):
+    from package_component import validate_resource_data
+    source = Path(source)
+    if any(path.is_symlink() for path in (source, *source.parents)):
+        raise ValueError("CLI asset source must not traverse symlinks")
+    resource_paths = cli_resource_paths(config)
+    if source.is_dir():
+        binaries = {}
+        for target in CLI_ASSET_TARGETS:
+            path = source / resource_paths[target]
+            if not path.is_file() or path.is_symlink():
+                raise ValueError("component is missing a regular CLI resource: " + resource_paths[target])
+            binaries[target] = path.read_bytes()
+    elif source.is_file():
+        prefix = config["repository"] + ".4dbase/"
+        binaries = {}
+        try:
+            with zipfile.ZipFile(source) as archive:
+                infos = archive.infolist()
+                for target in CLI_ASSET_TARGETS:
+                    expected = prefix + resource_paths[target]
+                    matches = [item for item in infos
+                               if item.filename.casefold() == expected.casefold()]
+                    if len(matches) != 1 or matches[0].filename != expected:
+                        raise ValueError("component ZIP must contain exactly one " + expected)
+                    item = matches[0]
+                    mode = item.external_attr >> 16
+                    if (item.is_dir() or stat.S_IFMT(mode) not in (0, stat.S_IFREG)
+                            or any(token in ("", ".", "..") for token in item.filename.split("/"))
+                            or "\\" in item.filename or ":" in item.filename):
+                        raise ValueError("component ZIP contains an unsafe CLI resource: " + expected)
+                    binaries[target] = archive.read(item)
+        except zipfile.BadZipFile as error:
+            raise ValueError("component ZIP is invalid") from error
+    else:
+        raise ValueError("CLI asset source must be a component directory or ZIP")
+    validate_resource_data(
+        binaries["macos-universal"], binaries["windows-x64"], binaries["windows-arm"])
+    return binaries
+
+
+def package_cli_assets(root, config, source, destination, *, inspection=False):
+    """Write the three standalone CLI ZIPs from the exact final component resources.
+
+    Inspection outputs are explicitly marked unsigned and are never accepted as
+    release assets. Release callers bind the returned executable hashes into the
+    acceptance report and signing evidence.
+    """
+    from package_component import write_zip
+    root = Path(root).resolve()
+    config_paths = cli_resource_paths(config)
+    binaries = read_cli_binaries(root, config, source)
+    destination = Path(destination)
+    if not destination.is_absolute():
+        destination = root / destination
+    if any(path.is_symlink() for path in (destination, *destination.parents)):
+        raise ValueError("CLI asset destination must not traverse symlinks")
+    marker = destination / "UNSIGNED-INSPECTION.json"
+    if marker.is_symlink():
+        raise ValueError("CLI asset inspection marker must not be a symlink")
+    if not inspection and marker.exists():
+        raise ValueError("release CLI assets cannot share a directory with an inspection marker")
+    destination.mkdir(parents=True, exist_ok=True)
+    asset_names = cli_asset_names(config)
+    executable_names = cli_executable_names(config)
+    assets = []
+    for target in CLI_ASSET_TARGETS:
+        name = asset_names[target]
+        path = destination / name
+        if path.is_symlink():
+            raise ValueError("CLI asset destination contains a symlink: " + str(path))
+        executable = executable_names[target]
+        write_zip(path, [(executable, binaries[target], 0o755)])
+        metadata = {
+            "target": target,
+            "asset": name,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "bytes": path.stat().st_size,
+            "executable": executable,
+            "executable_sha256": hashlib.sha256(binaries[target]).hexdigest(),
+            "source_resource": config_paths[target],
+        }
+        assets.append(metadata)
+    if inspection:
+        from build_provenance import commit
+        provenance = {
+            "schema": 1,
+            "inspection": True,
+            "unsigned": True,
+            "publishable": False,
+            "repository": config["repository"],
+            "cli": config["cli"],
+            "version": config["version"],
+            "commit": commit(root),
+            "assets": assets,
+        }
+        marker.write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+    return assets
 
 
 def load_config(root=ROOT, *, initialized=False, repository=None, tag=None):
@@ -83,7 +214,7 @@ def load_config(root=ROOT, *, initialized=False, repository=None, tag=None):
 def matrix(config):
     if not config["initialized"]:
         return {"include": []}
-    runners = ("macos-15-intel", "macos-26", "windows-2022")
+    runners = ("macos-15-intel", "macos-26", "windows-2022", "windows-11-arm")
     return {"include": [
         {"target": target, "runner": runner, "language": config["language"]}
         for target, runner in zip(TARGETS, runners)
@@ -99,22 +230,25 @@ def assemble(root=ROOT):
         raise ValueError("resource assembly destination must not traverse symlinks")
     mac = destination / "macOS" / config["cli"]
     windows = destination / "Windows" / (config["cli"] + ".exe")
-    inputs = [root / "build" / target / (config["cli"] + (".exe" if target == "windows-x64" else ""))
+    windows_arm = destination / "Windows" / "arm64" / (config["cli"] + ".exe")
+    inputs = [root / "build" / target / (config["cli"] + (".exe" if target in WINDOWS_TARGETS else ""))
               for target in TARGETS]
     if not all(path.is_file() and not path.is_symlink() for path in inputs):
-        raise ValueError("all three native build artifacts are required")
+        raise ValueError("all four native build artifacts are required")
     for target, path in zip(TARGETS, inputs):
         verify(root, target, path)
     mac.parent.mkdir(parents=True, exist_ok=True)
     windows.parent.mkdir(parents=True, exist_ok=True)
+    windows_arm.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["lipo", "-create", str(inputs[0]), str(inputs[1]), "-output", str(mac)], check=True)
     # One architecture per call: lipo on macOS 27 parses a second architecture
     # after -verify_arch as another input file ("requires exactly one input file").
     for arch in ("x86_64", "arm64"):
         subprocess.run(["lipo", str(mac), "-verify_arch", arch], check=True)
     mac.chmod(0o755)
-    shutil.copyfile(inputs[2], windows)
-    windows.chmod(0o755)
+    for source, target_path in ((inputs[2], windows), (inputs[3], windows_arm)):
+        shutil.copyfile(source, target_path)
+        target_path.chmod(0o755)
     from generate_icons import generate as copy_icons
     copy_icons(root)  # logo.png/logo.svg from assets/ into the same Resources folder
     return destination
@@ -318,12 +452,15 @@ def extract_zip(archive, tools):
                 path.chmod((member.external_attr >> 16) & 0o777 or 0o644)
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("matrix", "validate", "assemble", "download-tool4d"))
+    parser.add_argument("command", choices=("matrix", "validate", "assemble", "cli-assets", "download-tool4d"))
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--tag", help="prefix-free SemVer release tag; defaults to GITHUB_REF_NAME")
     parser.add_argument("--url", help="optional official URL override, paired with --sha256")
     parser.add_argument("--sha256", help="optional approved hash override; otherwise env pair/package.json.tool")
+    parser.add_argument("--output", type=Path, help="CLI asset output directory")
+    parser.add_argument("--inspection", action="store_true",
+                        help="mark generated CLI archives as unsigned, nonpublishable inspection output")
     args = parser.parse_args()
     try:
         if args.command == "download-tool4d":
@@ -333,7 +470,7 @@ def main():
         if args.release and not os.environ.get("GITHUB_REPOSITORY"):
             raise ValueError("GITHUB_REPOSITORY is required for release validation")
         config = load_config(
-            args.root, initialized=args.release or args.command == "assemble",
+            args.root, initialized=args.release or args.command in ("assemble", "cli-assets"),
             repository=os.environ.get("GITHUB_REPOSITORY"),
             tag=(args.tag if args.tag is not None else os.environ.get("GITHUB_REF_NAME", "")) if args.release else None)
         if args.release and os.environ.get("FOURD_ENABLED") != "true":
@@ -352,6 +489,12 @@ def main():
             if output := os.environ.get("GITHUB_OUTPUT"):
                 with open(output, "a", encoding="utf-8") as stream:
                     stream.write(f"resources={destination.resolve()}\n")
+        elif args.command == "cli-assets":
+            component = Path(args.root).resolve() / "component" / config["repository"]
+            destination = args.output if args.output is not None else Path(args.root) / "build" / "cli-assets"
+            assets = package_cli_assets(args.root, config, component, destination,
+                                       inspection=args.inspection)
+            print(json.dumps(assets, separators=(",", ":")))
         else:
             print("configuration validated")
     except (ValueError, OSError, KeyError, TypeError, RuntimeError, tarfile.TarError,

@@ -9,7 +9,8 @@ import subprocess
 import sys
 
 from build_provenance import commit, sha256, verify
-from ci_config import ROOT, TARGETS, assemble, load_config, require_tool4d_host
+from ci_config import (ROOT, TARGETS, WINDOWS_TARGETS, assemble, load_config, package_cli_assets,
+                       require_tool4d_host)
 from compile_component import compile_component
 from package_component import package, unpack_for_test, validate_compile
 from release_assets import verify_signing_proof, verify_windows_signing
@@ -31,8 +32,9 @@ def accept(root, repository, tool4d, tag=None, require_apple_signing=False):
         "windows_signing_required": False,
         "steps": {name: {"status": "not_run", "reason": "not exercised"} for name in (
             *("cli_test_" + target for target in TARGETS), "assembly", "source_host",
-            "compile", "package", "unsigned_compiled_host", "compiled_host", "native_intel_4d", "windows_4d",
-            "signing", "signing_proof", "windows_signing", "release_download")},
+            "compile", "package", "cli_assets", "unsigned_compiled_host", "compiled_host",
+            "native_intel_4d", "windows_4d", "signing", "signing_proof", "windows_signing",
+            "release_download")},
     }
 
     def save():
@@ -61,25 +63,29 @@ def accept(root, repository, tool4d, tag=None, require_apple_signing=False):
         if not version.stdout.strip():
             raise ValueError("tool4d version is unverified")
         report["tool4d"] = {"version": version.stdout.strip(), "binary_sha256": sha256(tool)}
+        windows_manifests = {}
         for target in TARGETS:
             executable = root / "build" / target / (config["cli"] + (
-                ".exe" if target == "windows-x64" else ""))
+                ".exe" if target in WINDOWS_TARGETS else ""))
             manifest = verify(root, target, executable)
             if manifest.get("execution") != "passed":
                 raise ValueError("hosted acceptance requires native CLI execution: " + target)
             report["steps"]["cli_test_" + target] = {"status": "passed", "details": manifest}
-            if target == "windows-x64" and windows_signing_required and tag is not None:
+            if target in WINDOWS_TARGETS:
+                windows_manifests[target] = manifest
+        if windows_signing_required and tag is not None:
+            for manifest in windows_manifests.values():
                 if not isinstance(manifest.get("windows_signing"), dict):
                     raise ValueError("Windows signing policy requires central signed-artifact acceptance")
-                proof = verify_windows_signing(manifest, config, repository, report["commit"])
-                report["steps"]["windows_signing"] = {"status": "passed", "details": proof}
+            proof = verify_windows_signing(windows_manifests, config, repository, report["commit"])
+            report["steps"]["windows_signing"] = {"status": "passed", "details": proof}
         step("assembly", lambda: assemble(root))
         source = step("source_host", lambda: test_4d(root, tool))
         (output.parent / "source-host-status.json").write_text(json.dumps(source, indent=2) + "\n")
         step("compile", lambda: compile_component(root, tool))
         archive = step("package", lambda: package(
             root, repository=repository, tag=tag or config["version"]))
-        assets = [archive]
+        signed_assets = []
         if require_apple_signing:
             unsigned_hash = sha256(archive)
             unsigned = step("unsigned_compiled_host", lambda: test_4d(
@@ -103,9 +109,28 @@ def accept(root, repository, tool4d, tag=None, require_apple_signing=False):
                     asset = archive.parent / (config["repository"] + suffix)
                     if not asset.is_file() or asset.is_symlink() or asset.stat().st_size == 0:
                         raise ValueError("signing did not produce a regular nonempty asset: " + asset.name)
-                    assets.append(asset)
+                    signed_assets.append(asset)
 
             step("signing", sign)
+        cli_metadata = step("cli_assets", lambda: package_cli_assets(
+            root, config, archive, archive.parent, inspection=tag is None))
+        source_archive_hash = sha256(archive)
+        cli_assets = [
+            {
+                "target": metadata["target"],
+                "asset": "dist/" + metadata["asset"],
+                "sha256": metadata["sha256"],
+                "bytes": metadata["bytes"],
+                "executable": metadata["executable"],
+                "executable_sha256": metadata["executable_sha256"],
+                "source_archive_sha256": source_archive_hash,
+                "source_resource": metadata["source_resource"],
+            }
+            for metadata in cli_metadata
+        ]
+        report["cli_assets"] = cli_assets
+        assets = [archive, *(archive.parent / Path(entry["asset"]).name for entry in cli_assets),
+                  *signed_assets]
         for asset in assets:
             if (not asset.is_file() or asset.stat().st_size == 0
                     or any(path.is_symlink() for path in (asset, *asset.parents))):

@@ -351,8 +351,10 @@ generic build/host runner merely to accommodate random output.
   for `File()`, the constructor's path kind as described above: `fk posix path`
   on macOS, `fk platform path` on Windows), then
   `Project/Sources/dependencies.json`.
-* Native Windows target is explicitly `Windows-x64`; never infer CPU
-  architecture from freeform processor names. Native Windows ARM64 is unsupported.
+* Native Windows targets are explicitly `Windows-x64` and `Windows-arm64`; never
+  infer CPU architecture from freeform processor names. This destination includes
+  the Windows ARM64 CLI target at the user's request. Native Windows ARM64 4D host
+  execution remains separate and is not established by an ARM64 CLI build.
 * A component that listens on a TCP port must not default to 4D's own ports:
   19812 (SQL server), 19813 (client/server application server) and 19814.
   Choose a default outside that range and below the OS ephemeral ranges
@@ -385,13 +387,14 @@ python3 scripts/generate_icons.py --check
 python3 scripts/build_cli.py --root . --target macos-arm64
 ```
 
-Choose the actual native target: `macos-x64`, `macos-arm64`, `windows-x64`.
+Choose the actual native target: `macos-x64`, `macos-arm64`, `windows-x64` or
+`windows-arm`.
 `build_cli.py` defaults to native-only; requesting another target without an
 explicit supported cross flag must fail. For Go on a native macOS host only,
 `python3 scripts/build_cli.py --root . --target windows-x64 --cross` produces a
 foreign artifact without claiming native execution. Rust/C++ cross mode fails
 explicitly. Build all
-three native artifacts from the **same commit/input revision** for release.
+four native artifacts from the **same commit/input revision** for release.
 Do not combine tracked stale binaries or artifacts from different commits.
 Configured CI tests only the selected language and fails on missing tools.
 Each executable is accompanied by `build/<target>/build-manifest.json`, binding
@@ -405,7 +408,7 @@ Preserve `.gitattributes`: LF text checkout on macOS **and Windows** keeps those
 content hashes identical; automatic CRLF conversion would create different
 inputs despite an identical Git commit.
 
-Resource assembly requires both macOS slices and Windows x64:
+Resource assembly requires both macOS slices and both Windows targets:
 
 ```sh
 python3 scripts/ci_config.py assemble --root .
@@ -428,12 +431,12 @@ python3 scripts/accept_local.py --root . --repository OWNER/REPOSITORY \
 ```
 
 Without `--cross`, this builds/tests the native target and requires already
-current matching artifacts **and manifests for all three targets** for assembly.
+current matching artifacts **and manifests for all four targets** for assembly.
 For Rust/C++, obtain them from native CI for the exact same commit and source
 inputs, restoring each executable and its `build-manifest.json` to
 `build/<target>/`. Do not attempt unsupported cross mode.
 
-For **Go on native macOS**, optional local three-target artifact production:
+For **Go on native macOS**, optional local four-target artifact production:
 
 ```sh
 python3 scripts/accept_local.py --root . --repository OWNER/REPOSITORY \
@@ -449,7 +452,7 @@ Go cross-compilation is optional artifact production, not native execution or
 Windows/Intel 4D evidence. Neither the helper nor class renaming implements the
 requested feature automatically.
 
-On native Apple Silicon, `accept_local.py --cross` builds all three Go targets,
+On native Apple Silicon, `accept_local.py --cross` builds all four Go targets,
 tests the native CLI and may separately run Intel CLI vectors through Rosetta
 when available. Rosetta evidence is **translated execution**, not native Intel
 execution or Intel 4D loading. If unavailable, that check remains `not_run`;
@@ -691,11 +694,13 @@ dispatches, builds, publishes or accesses credentials. CI and both manual action
 enforce it before their work; initialization rejects an invalid inherited
 contract before destination writes.
 
-`workflow-contract.json` selects the sole supported `cli-universal-v1` profile:
-native macOS Intel/ARM and Windows x64 CLI builds, universal resource assembly,
-macOS ARM64 tool4d source/compiled-package checks, and explicit unexecuted
-Intel/Windows 4D evidence. It does not add new platform support or make
-mandatory gates editable. Keep destination identity/language in `template.json`,
+`workflow-contract.json` selects the sole supported `cli-universal-v2` profile:
+native macOS Intel/ARM and Windows x64/ARM64 CLI builds, universal resource
+assembly, macOS ARM64 tool4d source/compiled-package checks, and explicit
+unexecuted Intel/Windows 4D evidence. This destination uses v2 to include the
+Windows ARM64 CLI target requested by the user; native Windows ARM64 4D host
+execution remains a separate observation. The profile does not make mandatory
+gates editable. Keep destination identity/language in `template.json`,
 compiler pins in `package.json.tool`, dependencies in selected-language
 manifests/lockfiles, and signing in `release-policy.json`.
 
@@ -720,7 +725,7 @@ Configuration changes invalidate native/compiler input provenance and require
 fresh acceptance.
 
 Platform/dependency differences are explicit implementation contracts, not
-freeform workflow hooks. This profile supports only the existing three targets.
+freeform workflow hooks. This profile supports only its four declared targets.
 A dependency adaptation must define pinned source/lockfiles, selected-language
 build integration, license notices, native runtime inspection and same-revision
 digest-bound evidence before it can become a supported adapter. No generic
@@ -779,7 +784,7 @@ tool4d identity and source/compiler/final compiled-host evidence. Download it
 from the run's **Artifacts** without publishing a release. Separate
 **component-acceptance-diagnostics** preserves completed reports on failure.
 `scripts/accept_hosted.py --repository OWNER/REPOSITORY --tool4d PATH` consumes
-all three same-revision native artifacts/manifests (each `execution:"passed"`),
+all four same-revision native artifacts/manifests (each `execution:"passed"`),
 reassembles and runs the actual source/compile/package/final-host pipeline.
 It never publishes or marks unexecuted Intel/Windows 4D as passed. Its default
 inspection path is unsigned; release signing follows `release-policy.json` as
@@ -973,15 +978,17 @@ malformed policy fails closed. Commit policy before running Build.
 Apple's `--require-apple-signing` can only escalate, never downgrade policy;
 Build has no signing input.
 
-Windows signing stages only the native `Resources/bin/Windows/<cli>.exe`,
+Windows signing stages only the native Windows CLI executables,
+`Resources/bin/Windows/<cli>.exe` and `Resources/bin/Windows/arm64/<cli>.exe`,
 passing the run-specific unsigned artifact ID and digest to
 `miyako/4d-windows-signing/.github/workflows/sign-windows.yml` pinned at
 `64b109de5473650452815bffe045dc2006abfaf4`. The central reusable workflow
 enforces repository/workflow/event authorization before Azure login; no
-per-repository Azure secrets or direct caller OIDC are permitted. The template
-is currently not centrally authorized (the central policy authorizes Shadow
-only), so keep `windows_authenticode_versions` empty until the central policy
-and federation explicitly enroll this repository. Central output IDs/digests
+per-repository Azure secrets or direct caller OIDC are permitted. This
+destination's `release-policy.json` requires Windows Authenticode for every
+version, so Build fails closed until the central policy and federation explicitly
+enroll this repository. Do not select an unsigned fallback or add
+per-repository Azure credentials. Central output IDs/digests
 are rechecked against GitHub artifact metadata (digest, repository, run,
 revision and expiry); central evidence, original/signed PE hashes,
 publisher/profile/timestamp roots, Windows Authenticode validation and signed

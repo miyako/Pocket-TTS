@@ -147,7 +147,7 @@ class ReleaseRefTests(unittest.TestCase):
         self.assertNotIn("workflow run", bump)
         self.assertEqual(ci.count("uses: actions/checkout@v4"), 3)
         self.assertEqual(ci.count("ref: ${{ inputs.source_sha || github.sha }}"), 3)
-        self.assertEqual(ci.count("&& !inputs.release_call"), 4)
+        self.assertEqual(ci.count("&& !inputs.release_call"), 6)
         self.assertIn("workflow_dispatch:", ci)
         self.assertIn("workflow_dispatch:", release)
         self.assertIn("fetch-depth: 0", release)

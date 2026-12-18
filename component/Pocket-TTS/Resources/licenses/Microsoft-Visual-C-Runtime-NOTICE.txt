@@ -1,0 +1,21 @@
+Microsoft Visual C++ Runtime (static C runtime) notice
+
+The Windows x64 and Windows ARM64 executables are built with the Rust
+`x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` targets and the
+`+crt-static` target feature. They therefore incorporate object code from the
+Microsoft Visual C++ runtime (Visual Studio 2022 v14 CRT), including the static
+C runtime libraries, rather than requiring a separately installed
+Visual C++ Redistributable.
+
+Redistribution of those Microsoft runtime files is governed by the Microsoft
+Software License Terms and the Visual Studio 2022 Distributable Code terms,
+not by the MIT licence of this component or by the licences of the Rust crates.
+See:
+
+  https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution
+  https://learn.microsoft.com/en-us/legal/microsoft-software-license-terms
+
+The Rust toolchain's own licences and the third-party crate notices are included
+as separate files in this directory. This notice is provided for attribution
+and is not legal advice; redistributors should confirm the applicable Microsoft
+terms for their build and distribution.

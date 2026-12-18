@@ -2,9 +2,23 @@
   "schema": 1,
   "cases": [
     {"args": ["--version"], "exitCode": 0, "stdout": {"protocol": 1, "version": "$VERSION"}, "stderr": ""},
-    {"args": ["greet", "--name", "世界 café"], "exitCode": 0, "stdout": {"protocol": 1, "message": "Hello, 世界 café!"}, "stderr": ""},
-    {"args": ["greet", "--name", "quote\" slash\\\n"], "exitCode": 0, "stdout": {"protocol": 1, "message": "Hello, quote\" slash\\\n!"}, "stderr": ""},
-    {"args": ["greet", "--name", ""], "exitCode": 2, "stdout": "", "stderr": {"protocol": 1, "error": {"code": "invalid_arguments", "message": "expected greet --name <non-empty UTF-8 name> or --version"}}},
-    {"args": ["unknown"], "exitCode": 2, "stdout": "", "stderr": {"protocol": 1, "error": {"code": "invalid_arguments", "message": "expected greet --name <non-empty UTF-8 name> or --version"}}}
+    {
+      "args": ["synthesize", "--text", "Contract vector.", "--output-mode", "device", "--dry-run"],
+      "exitCode": 0,
+      "stdoutPattern": "^\\{\"protocol\":1,\"dry_run\":true,\"job\":\\{.*\\}\\}\\n$",
+      "stderr": ""
+    },
+    {
+      "args": ["voices", "--catalog-only", "--model", "english"],
+      "exitCode": 0,
+      "stdoutPattern": "^\\{\"protocol\":1,\"model\":\"english\",\"language\":\"en\",\"default_voice\":\"alba\",\"voices\":\\[.*\\].*\\}\\n$",
+      "stderr": ""
+    },
+    {
+      "args": ["synthesize", "--request", "ignored.json", "--text", "Hello"],
+      "exitCode": 2,
+      "stdout": "",
+      "stderr": {"protocol": 1, "error": {"code": "invalid_argument", "message": "--request cannot be combined with synthesis convenience flags", "details": {}}}
+    }
   ]
 }

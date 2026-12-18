@@ -1,6 +1,7 @@
 """Apple release regressions use synthetic files and mocked vendor tools only."""
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -18,6 +19,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import sign_release as signing
+import ci_config
 import package_component
 import test_delivery as delivery
 
@@ -141,6 +143,8 @@ class SigningTests(unittest.TestCase):
         (component / "Project/example-component.4DProject").rename(component / "Project/AdoptionTest.4DProject")
         (component / "Resources/bin/macOS/example-cli").rename(component / "Resources/bin/macOS/adoption-cli")
         (component / "Resources/bin/Windows/example-cli.exe").rename(component / "Resources/bin/Windows/adoption-cli.exe")
+        (component / "Resources/bin/Windows/arm64/example-cli.exe").rename(
+            component / "Resources/bin/Windows/arm64/adoption-cli.exe")
         (component / "Project/Sources/settings.4DSettings").write_text(
             '<preferences><com.4d><general component_classStore_name="AdoptionTest"/></com.4d></preferences>')
         (component / "Project/Sources/catalog.4DCatalog").write_text('<base name="AdoptionTest"/>')
@@ -183,6 +187,8 @@ class SigningTests(unittest.TestCase):
         self.assertEqual(self.unsigned.read_bytes(), self.original_zip)
         self.assertFalse((self.root / "dist/AdoptionTest.dmg").exists())
         self.assertFalse((self.root / "dist/AdoptionTest-signing.json").exists())
+        for name in ci_config.cli_asset_names(self.fixture.config).values():
+            self.assertFalse((self.root / "dist" / name).exists())
 
     def assert_no_leak(self, text):
         for value in self.secrets.values():
@@ -609,8 +615,40 @@ class SigningTests(unittest.TestCase):
         self.assertIn("-plist", attach)
         self.assertEqual(signing.snapshot(self.fixture.component), self.source_snapshot)
         self.assertEqual(list((self.root / "build").glob("apple-signing-*")), [])
+        submissions = [args for args in calls if args[1:3] == ["notarytool", "submit"]]
+        self.assertEqual(len(submissions), 2)
+        self.assertTrue(submissions[0][3].endswith("AdoptionTest.dmg"))
+        self.assertTrue(submissions[1][3].endswith("adoption-cli-macos-universal.zip"))
+        self.assertLess(staple_index, calls.index(submissions[1]))
         self.assertEqual(proof["notarization"], {"status": "Accepted", "submissionUUID": SUBMISSION})
         self.assertEqual(proof["hostValidation"], "required-after-signing")
+        names = ci_config.cli_asset_names(self.fixture.config)
+        self.assertEqual(set(proof["cliAssets"]), set(ci_config.CLI_ASSET_TARGETS))
+        expected_resources = {
+            "macos-universal": (delivery.synthetic_universal() + b"signature", "adoption-cli"),
+            "windows-x64": (delivery.synthetic_pe(), "adoption-cli.exe"),
+            "windows-arm": (delivery.synthetic_pe(0xAA64), "adoption-cli.exe"),
+        }
+        for target in ci_config.CLI_ASSET_TARGETS:
+            data, executable = expected_resources[target]
+            asset = self.root / "dist" / names[target]
+            entry = proof["cliAssets"][target]
+            self.assertEqual(entry["asset"], names[target])
+            self.assertEqual(entry["sha256"], signing.sha256(asset))
+            self.assertEqual(entry["executable"], executable)
+            self.assertEqual(entry["executableSHA256"], hashlib.sha256(data).hexdigest())
+            with zipfile.ZipFile(asset) as packed:
+                self.assertEqual(packed.namelist(), [executable])
+                self.assertEqual(packed.read(executable), data)
+        mac_entry = proof["cliAssets"]["macos-universal"]
+        self.assertEqual(mac_entry["notarization"],
+                         {"status": "Accepted", "submissionUUID": SUBMISSION})
+        self.assertFalse(mac_entry["stapled"])
+        self.assertIn("cannot be stapled", mac_entry["stapleReason"])
+        self.assertEqual(set(proof["cliAssets"]["windows-x64"]), {
+            "asset", "sha256", "executable", "executableSHA256"})
+        self.assertEqual(set(proof["cliAssets"]["windows-arm"]), {
+            "asset", "sha256", "executable", "executableSHA256"})
         self.assertTrue(proof["zip"]["notarizedViaDMG"])
         self.assertFalse(proof["zip"]["stapled"])
         self.assert_no_leak(json.dumps(proof))
