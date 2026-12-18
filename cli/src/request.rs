@@ -648,6 +648,14 @@ pub fn describe(job: &Job) -> Value {
 mod tests {
     use super::*;
 
+    // Use the platform temp directory so the absolute-path requirement works on Windows too.
+    fn output_file() -> String {
+        std::env::temp_dir()
+            .join("pocket-tts-request-test.wav")
+            .to_string_lossy()
+            .into_owned()
+    }
+
     fn base() -> Value {
         json!({
             "protocol": 1,
@@ -656,7 +664,7 @@ mod tests {
             "text": "Hello.",
             "model": "english",
             "voice": "alba",
-            "output": {"mode": "file", "file": "/tmp/speech.wav"}
+            "output": {"mode": "file", "file": output_file()}
         })
     }
 
