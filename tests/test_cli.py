@@ -28,7 +28,6 @@ class ContractTests:
 
         config_path = ROOT / "template.json"
         config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
-        cls.version = config.get("version", "0.1.0")
         initialized = config.get("initialized", False) or (ROOT / "cli").is_dir()
         if initialized:
             configured = config.get("language")
@@ -134,7 +133,7 @@ class ContractTests:
 
     def test_version(self):
         self.assert_result(
-            ["--version"], 0, json_line({"protocol": 1, "version": self.version}), b""
+            ["--version"], 0, b'{"protocol":1,"version":"0.1.0"}\n', b""
         )
 
     def test_dry_run_synthesis(self):

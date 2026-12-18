@@ -55,6 +55,16 @@ The release also publishes the standalone command-line assets:
 Use those only if you want to call the CLI directly from a shell or another
 process. The component does not need them separately.
 
+The standalone CLI speaks protocol version 1. Its top-level probe is:
+
+| Invocation | Standard output |
+| --- | --- |
+| `pocket-tts-cli --version` | `{"protocol":1,"version":"0.1.0"}` |
+
+Add `--help` after a command for its options. The component's `version()` method
+returns a larger build and capability envelope with the same protocol and
+component version.
+
 ### Through the 4D Dependency manager
 
 When the repository is published, add `miyako/Pocket-TTS` as a dependency and

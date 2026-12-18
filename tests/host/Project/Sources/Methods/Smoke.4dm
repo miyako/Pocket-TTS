@@ -372,6 +372,7 @@ If ($exportFile.exists)
 	$exportFile.delete()
 End if
 $result:=$tool.version()
+$report.version:=$result
 $report.versionFeatureOK:=$result.ok
 $case:=New object("ok"; $result.ok; "value"; $result.value; "stdout"; $result.stdout; "stderr"; $result.stderr; "exitCode"; $result.exitCode)
 $report.cases.push($case)
@@ -382,6 +383,9 @@ Else
 		$report.versionFeatureOK:=False
 	Else
 		If ($result.value.version="")
+			$report.versionFeatureOK:=False
+		End if
+		If ($result.value.version#"0.1.0")
 			$report.versionFeatureOK:=False
 		End if
 	End if

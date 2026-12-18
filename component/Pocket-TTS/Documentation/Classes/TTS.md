@@ -219,6 +219,11 @@ folder, is supported.
 | `exportVoice(voice; file; options)` | `export-voice` | Writes a `.safetensors` state; `--out`, optional `--overwrite`, `--create-folders`, `--allow-clone`. |
 | `clearModelCache(model)` | none | Component-side destructive helper; stops the worker, then removes `<cache>/huggingface` and `<cache>/http`. |
 
+The executable's top-level `--version` probe is the compact protocol envelope
+`{"protocol":1,"version":"0.1.0"}`. The component's `version()` method uses the
+richer `version` command, which carries the same protocol and component version
+plus build, defaults and capability details.
+
 `exportVoice` accepts a built-in voice name, a `.safetensors` state, or an audio
 source. Supplying an audio source is an explicit request to export it; the
 `allowVoiceCloning` setting adds `--allow-clone` when the target CLI requires that
