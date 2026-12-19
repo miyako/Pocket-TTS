@@ -149,6 +149,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.windows_sign.outputs.signed-artifact-id }}
+          # downloads by ID otherwise extract under the artifact name
+          merge-multiple: true
           path: build/central-signed
       - name: Validate unsigned Windows artifact remains unchanged
         if: needs.preflight.outputs.windows_signing == 'false'

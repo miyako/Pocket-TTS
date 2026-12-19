@@ -361,6 +361,7 @@ def validate(root=ROOT):
             and verify_steps[4].get("uses") == "actions/download-artifact@v4"
             and verify_steps[4].get("with") == {
                 "artifact-ids": "${{ needs.windows_sign.outputs.signed-artifact-id }}",
+                "merge-multiple": True,
                 "path": "build/central-signed"}
             and verify_steps[5].get("if") == "needs.preflight.outputs.windows_signing == 'false'"
             and verify_steps[5].get("run") ==
