@@ -219,6 +219,8 @@ class WorkflowTests(unittest.TestCase):
                 path="build/unverified"),
             lambda d: d["jobs"]["windows_verify"]["steps"][4]["with"].update(
                 **{"merge-multiple": False}),
+            lambda d: d["jobs"]["windows_verify"]["steps"][7]["with"].update(
+                name="cli-windows-${{ matrix.target }}-release"),
             lambda d: d["jobs"]["windows_sign"].update(
                 permissions={"contents": "read"}),
             lambda d: d["jobs"]["preflight"]["outputs"].update(windows_signing="false"),

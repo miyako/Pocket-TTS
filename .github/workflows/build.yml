@@ -113,8 +113,10 @@ jobs:
         include:
           - target: windows-x64
             runner: windows-2022
+            artifact: x64
           - target: windows-arm
             runner: windows-11-arm
+            artifact: arm
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -163,7 +165,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         id: windows_release
         with:
-          name: cli-windows-${{ matrix.target }}-release
+          name: cli-windows-${{ matrix.artifact }}-release
           path: build/${{ matrix.target }}/*
           if-no-files-found: error
           retention-days: 7

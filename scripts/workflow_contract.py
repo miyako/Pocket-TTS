@@ -333,8 +333,8 @@ def validate(root=ROOT):
             and verify_job.get("strategy") == {
                 "fail-fast": False,
                 "matrix": {"include": [
-                    {"target": "windows-x64", "runner": "windows-2022"},
-                    {"target": "windows-arm", "runner": "windows-11-arm"},
+                    {"target": "windows-x64", "runner": "windows-2022", "artifact": "x64"},
+                    {"target": "windows-arm", "runner": "windows-11-arm", "artifact": "arm"},
                 ]}}
             and verify_job.get("runs-on") == "${{ matrix.runner }}"
             and verify_job.get("env") == {
@@ -372,7 +372,7 @@ def validate(root=ROOT):
             "--signed-artifact build/central-signed"
             and verify_steps[7].get("uses") == "actions/upload-artifact@v4"
             and verify_steps[7].get("with") == {
-                "name": "cli-windows-${{ matrix.target }}-release",
+                "name": "cli-windows-${{ matrix.artifact }}-release",
                 "path": "build/${{ matrix.target }}/*",
                 "if-no-files-found": "error", "retention-days": 7},
             "Windows verification must produce the exact manifest-bound native artifact")
