@@ -62,19 +62,37 @@ class DispatchShaTests(unittest.TestCase):
     def test_signing_helpers_use_dispatch_not_prepared_sha(self):
         dispatch = "a" * 40
         prepared = "b" * 40
-        env = {"DISPATCH_SHA": dispatch, "GITHUB_SHA": dispatch, "RELEASE_SHA": prepared}
-        with patch.dict(os.environ, env, clear=False):
-            for name in ("windows_signing", "release_assets"):
-                try:
-                    module = __import__(name)
-                except ImportError:
-                    continue
-                if not hasattr(module, "dispatch_revision"):
-                    continue
-                if name == "windows_signing":
-                    self.assertEqual(module.dispatch_revision(), dispatch)
-                else:
-                    self.assertEqual(module.dispatch_revision(prepared), dispatch)
+        modules = []
+        for name in ("windows_signing", "release_assets"):
+            try:
+                module = __import__(name)
+            except ImportError:
+                continue
+            if hasattr(module, "dispatch_revision"):
+                modules.append((name, module))
+
+        def resolve(name, module):
+            if name == "windows_signing":
+                return module.dispatch_revision()
+            return module.dispatch_revision(prepared)
+
+        # Standalone callers may use RELEASE_SHA only when no dispatch SHA exists.
+        with patch.dict(os.environ, {
+                "DISPATCH_SHA": "", "GITHUB_SHA": "", "RELEASE_SHA": prepared}, clear=True):
+            for name, module in modules:
+                self.assertEqual(resolve(name, module), prepared)
+        # Hosted runs must retain GITHUB_SHA precedence over the prepared release.
+        with patch.dict(os.environ, {
+                "DISPATCH_SHA": "", "GITHUB_SHA": dispatch, "RELEASE_SHA": prepared}, clear=True):
+            for name, module in modules:
+                self.assertEqual(resolve(name, module), dispatch)
+        # Contradictory dispatch context must remain a hard validation failure.
+        with patch.dict(os.environ, {
+                "DISPATCH_SHA": dispatch, "GITHUB_SHA": "c" * 40,
+                "RELEASE_SHA": prepared}, clear=True):
+            for name, module in modules:
+                with self.subTest(module=name), self.assertRaisesRegex(ValueError, "does not match"):
+                    resolve(name, module)
 
 
 if __name__ == "__main__":
