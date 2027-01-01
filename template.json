@@ -6,6 +6,6 @@
   "cli": "pocket-tts-cli",
   "language": "rust",
   "feature": "Local text-to-speech with Kyutai Pocket TTS: multilingual models and voices, voice cloning and KV-state export, streaming WAV synthesis, playback with recording, JSONL jobs, cancellation and caching",
-  "version": "21.0.0",
+  "version": "21.0.1",
   "feature_class": "TTS"
 }

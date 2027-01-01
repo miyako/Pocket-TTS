@@ -134,7 +134,7 @@ class ContractTests:
 
     def test_version(self):
         self.assert_result(
-            ["--version"], 0, b'{"protocol":1,"version":"21.0.0"}\n', b""
+            ["--version"], 0, b'{"protocol":1,"version":"21.0.1"}\n', b""
         )
 
     def test_dry_run_synthesis(self):

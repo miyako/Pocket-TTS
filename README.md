@@ -59,7 +59,7 @@ The standalone CLI speaks protocol version 1. Its top-level probe is:
 
 | Invocation | Standard output |
 | --- | --- |
-| `pocket-tts-cli --version` | `{"protocol":1,"version":"21.0.0"}` |
+| `pocket-tts-cli --version` | `{"protocol":1,"version":"21.0.1"}` |
 
 Add `--help` after a command for its options. The component's `version()` method
 returns a larger build and capability envelope with the same protocol and
