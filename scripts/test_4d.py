@@ -177,6 +177,52 @@ def _host_path_prefix(label, windows=None):
     return label + " 日本語 ' \" quote"
 
 
+def _assert_same_tree(source, destination):
+    """Require the runtime view to contain exactly the archived file bytes."""
+    source_files = {path.relative_to(source).as_posix(): path
+                    for path in source.rglob("*") if path.is_file()}
+    destination_files = {path.relative_to(destination).as_posix(): path
+                         for path in destination.rglob("*") if path.is_file()}
+    if source_files.keys() != destination_files.keys():
+        raise ValueError("runtime view file inventory differs from the component archive")
+    for relative, source_path in source_files.items():
+        if source_path.read_bytes() != destination_files[relative].read_bytes():
+            raise ValueError("runtime view bytes differ from the component archive: " + relative)
+
+
+def _prepare_host_component(installed, repository):
+    """Stage the exact-byte runtime view required by tool4d 20.8.
+
+    The 20.8 component scanner does not discover a .4DZ nested only below
+    Contents/. Keep the release package unchanged, but stage its compiled file,
+    Resources and Libraries adjacent to one another for this host execution.
+    """
+    contents = installed / "Contents"
+    if not contents.exists():
+        return False, installed / (repository + ".4DZ")
+    if not contents.is_dir():
+        raise ValueError("component Contents entry must be a directory")
+    compiled = contents / (repository + ".4DZ")
+    resources = contents / "Resources"
+    libraries = contents / "Libraries"
+    if not compiled.is_file() or not resources.is_dir() or not libraries.is_dir():
+        raise ValueError("Contents layout requires " + repository + ".4DZ, Resources and Libraries")
+    runtime = installed.parent
+    staged_compiled = runtime / (repository + ".4DZ")
+    staged_resources = runtime / "Resources"
+    staged_libraries = runtime / "Libraries"
+    shutil.copy2(compiled, staged_compiled)
+    shutil.copytree(resources, staged_resources)
+    shutil.copytree(libraries, staged_libraries)
+    if compiled.read_bytes() != staged_compiled.read_bytes():
+        raise ValueError("runtime view compiled component differs from the archive")
+    _assert_same_tree(resources, staged_resources)
+    _assert_same_tree(libraries, staged_libraries)
+    # Do not leave a second component with the same name to overload this one.
+    shutil.rmtree(installed)
+    return True, staged_compiled
+
+
 def test_4d(root, tool4d, component=None):
     _no_symlinks(root, recursive=False)
     root = Path(root).resolve()
@@ -210,7 +256,14 @@ def test_4d(root, tool4d, component=None):
         shutil.copytree(source, package, ignore=shutil.ignore_patterns(*ignored))
         platform = "Windows" if os.name == "nt" else "macOS"
         executable_name = config["cli"] + (".exe" if os.name == "nt" else "")
-        native = package / "Resources/bin" / platform / executable_name
+        contents_layout = False
+        if component is not None:
+            contents_layout, _ = _prepare_host_component(package, config["repository"])
+        if contents_layout:
+            resource_root = package.parent
+        else:
+            resource_root = package / "Contents" if component is not None and (package / "Contents").is_dir() else package
+        native = resource_root / "Resources/bin" / platform / executable_name
         if not native.is_file() or native.is_symlink():
             raise ValueError("host test needs the configured native CLI resource")
         executable = host / (_host_path_prefix("renamed executable") + (".exe" if os.name == "nt" else ""))

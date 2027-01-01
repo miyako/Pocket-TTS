@@ -108,7 +108,7 @@ class FakeTools:
                 self.mount = Path(args[args.index("-mountpoint") + 1])
                 shutil.copytree(self.payload / "AdoptionTest.4dbase", self.mount / "AdoptionTest.4dbase")
                 if self.mutate_mount:
-                    (self.mount / "AdoptionTest.4dbase/Resources/bin/Windows/adoption-cli.exe").write_bytes(b"tampered")
+                    (self.mount / "AdoptionTest.4dbase/Contents/Resources/bin/Windows/adoption-cli.exe").write_bytes(b"tampered")
                 report = [] if self.malformed_mount else {"system-entities": [{"mount-point": str(self.mount)}]}
                 out = plistlib.dumps(report).decode()
             elif action == "detach":
@@ -544,7 +544,7 @@ class SigningTests(unittest.TestCase):
             self.sign()
         self.fixture.write_status()
         with zipfile.ZipFile(self.unsigned, "a") as packed:
-            packed.writestr("AdoptionTest.4dbase/Resources/extra", b"unbound")
+            packed.writestr("AdoptionTest.4dbase/Contents/Resources/extra", b"unbound")
         with self.assertRaisesRegex(ValueError, "unsigned ZIP does not match"):
             self.sign()
         self.assertEqual(self.tools.calls, [[signing.GIT, "rev-parse", "HEAD"]])
@@ -657,14 +657,14 @@ class SigningTests(unittest.TestCase):
         self.assertEqual(proof["dmg"]["sha256"], signing.sha256(self.root / "dist/AdoptionTest.dmg"))
         with zipfile.ZipFile(self.unsigned) as packed:
             self.assertIn("AdoptionTest.4dbase/", packed.namelist())
-            self.assertIn("AdoptionTest.4dbase/Resources/bin/macOS/", packed.namelist())
-            cli = packed.getinfo("AdoptionTest.4dbase/Resources/bin/macOS/adoption-cli")
+            self.assertIn("AdoptionTest.4dbase/Contents/Resources/bin/macOS/", packed.namelist())
+            cli = packed.getinfo("AdoptionTest.4dbase/Contents/Resources/bin/macOS/adoption-cli")
             self.assertEqual((cli.external_attr >> 16) & 0o777, 0o755)
-            self.assertEqual(packed.read("AdoptionTest.4dbase/Resources/bin/Windows/adoption-cli.exe"),
+            self.assertEqual(packed.read("AdoptionTest.4dbase/Contents/Resources/bin/Windows/adoption-cli.exe"),
                              delivery.synthetic_pe())
-            nested = packed.read("AdoptionTest.4dbase/AdoptionTest.4DZ")
+            nested = packed.read("AdoptionTest.4dbase/Contents/AdoptionTest.4DZ")
             with zipfile.ZipFile(io.BytesIO(self.original_zip)) as old:
-                self.assertEqual(nested, old.read("AdoptionTest.4dbase/AdoptionTest.4DZ"))
+                self.assertEqual(nested, old.read("AdoptionTest.4dbase/Contents/AdoptionTest.4DZ"))
             with zipfile.ZipFile(io.BytesIO(nested)) as project:
                 self.assertIn("Project/AdoptionTest.4DProject", project.namelist())
                 self.assertFalse(any(name.lower().endswith(".4dm") for name in project.namelist()))
@@ -687,7 +687,7 @@ class SigningTests(unittest.TestCase):
             if self.tools.mount is not None and path.parent.name == "payload":
                 # After the equality check's read, destroy the staged CLI. Only
                 # the final mounted container remains a valid archive source.
-                cli = path / "Resources/bin/macOS/adoption-cli"
+                cli = path / "Contents/Resources/bin/macOS/adoption-cli"
                 cli.write_bytes(b"staging tree is not the final release source")
                 poisoned.append(cli)
             return entries
@@ -695,7 +695,7 @@ class SigningTests(unittest.TestCase):
             self.sign()
         self.assertEqual(len(poisoned), 1)
         with zipfile.ZipFile(self.unsigned) as archive:
-            self.assertEqual(archive.read("AdoptionTest.4dbase/Resources/bin/macOS/adoption-cli"),
+            self.assertEqual(archive.read("AdoptionTest.4dbase/Contents/Resources/bin/macOS/adoption-cli"),
                              delivery.synthetic_universal() + b"signature")
 
 

@@ -15,6 +15,8 @@ def input_files(root):
     component = root / "component" / config["repository"]
     files = [root / "template.json", root / "package.json", root / "LICENSE",
              component / "Project" / (config["repository"] + ".4DProject")]
+    if (root / "Info.plist").exists() or (root / "Info.plist").is_symlink():
+        files.append(root / "Info.plist")
     if (root / "workflow-contract.json").exists():
         files.append(root / "workflow-contract.json")
     for folder in ("Project/Sources", "Documentation", "Resources"):

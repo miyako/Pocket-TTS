@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import plistlib
 import subprocess
 import sys
 
@@ -115,6 +116,25 @@ def plan(root, version, repository=None):
 
     for relative in ("template.json", "package.json"):
         metadata(relative)
+
+    # The root plist is the authoritative component version surface. Keep both
+    # bundle version keys synchronized and reject mixed metadata before writes.
+    info_path = root / "Info.plist"
+    if info_path.exists() or info_path.is_symlink():
+        before_info = read("Info.plist")
+        try:
+            info = plistlib.loads(before_info.encode("utf-8"))
+        except (ValueError, plistlib.InvalidFileException) as error:
+            raise ValueError("malformed Info.plist") from error
+        if not isinstance(info, dict):
+            raise ValueError("Info.plist must contain a dictionary")
+        for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+            if info.get(key) != old:
+                raise ValueError(f"inconsistent component version in Info.plist {key}")
+        info["CFBundleShortVersionString"] = version
+        info["CFBundleVersion"] = version
+        save("Info.plist", before_info,
+             plistlib.dumps(info, fmt=plistlib.FMT_XML, sort_keys=False).decode("utf-8"))
 
     # These are protocol examples, not arbitrary SemVer mentions in prose, URLs,
     # dependency manifests, compiler pins, or historical release instructions.
@@ -299,7 +319,13 @@ def next_version(root, mode, repository=None, *, tags=None):
         raise ValueError("tags must be a list of tag names")
     releases = [stable(tag.removeprefix("v")) for tag in tags
                 if re.fullmatch("v?" + STABLE, tag)]
-    base = max([stable(config["version"]), *releases])
+    info_version = config["version"]
+    info_path = Path(root) / "Info.plist"
+    if info_path.is_file():
+        info = plistlib.loads(info_path.read_bytes())
+        info_version = info.get("CFBundleShortVersionString")
+        stable(info_version)
+    base = max([stable(info_version), stable(config["version"]), *releases])
     major, minor, patch = base
     value = {"patch": (major, minor, patch + 1), "minor": (major, minor + 1, 0),
              "major": (major + 1, 0, 0)}[mode]

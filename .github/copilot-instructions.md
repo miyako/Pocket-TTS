@@ -24,32 +24,22 @@ host tests against the unpacked source-stripped compiled ZIP. Report `not_run`
 separately from `passed`; partial local acceptance is NOT release ready.
 Follow AGENTS.md for fixed free tool4d, licensing, packaging and optional signing.
 Complete AGENTS.md's workflow-building phase after initialization: preserve
-Build, Bump version and CI; verify destination workflow registration and all six
-repository Actions secret names with the name-only readiness command. Missing
-names/access leave setup incomplete; agents never run credential setup.
+Build and CI, verify destination workflow registration and all six repository Actions
+secret names with the name-only readiness command. Missing names/access leave setup
+incomplete; agents never run credential setup. Auxiliary workflows retain their own contracts.
+
 Version signing policy defaults to unsigned; signed opt-in uses the implemented
 isolated signing/notarized-DMG path and must retest the exact final ZIP.
-Manual CI retains compiled ZIP/evidence without publication; releases verify
-the immutable dispatch `github.sha` and downloaded accepted asset hashes before
-creating the version tag and release. Keep CI plus two manual release-facing
-actions: **Bump version** (`bump-version.yml`) validates current version surfaces
-and commits only synchronized source metadata for patch/minor/major to the
-explicitly selected dispatch branch; no tags/builds/releases/workflow dispatch.
-`release_source.py bump` requires clean checkout at immutable dispatch SHA and
-selected branch remote HEAD exactly equal to it (fails if moved); it bumps
-max(current source, stable X.Y.Z/legacy v history), never reuses old candidates,
-stages bounded surfaces and non-force pushes only that branch.
-**Build** (`build.yml`) remains main-only, accepts no inputs
-(no version/tag/bump/signing input), derives stable `X.Y.Z` from
-synchronized source metadata at that exact SHA, preflights clean/exact source,
-collisions and main ancestry before expensive CI. Nonmutating preflight requires
-main dispatch/HEAD exactly equal to `github.sha`, validates all version surfaces
-with `bump_release.plan` at that same version and requires source version to
-exceed stable published tag history. Main may advance, but Build never switches
-from dispatch SHA to newer main HEAD. It passes the same full SHA
-through reusable CI, acceptance and final publication. Preserve all package,
-compiler, runtime, provenance and signing gates; tag/release only after final
-asset acceptance, never clobber or tag-push publication.
+Manual CI retains compiled ZIP/evidence without publication. One main-only **Build**
+`workflow_dispatch` accepts `mode` patch/minor/major (default patch), reads the root plist,
+bumps and synchronizes version metadata, commits the prepared source, and preflights that
+prepared commit before reusable CI. `DISPATCH_SHA` / `github.sha` remains the original run
+identity for artifact metadata; `RELEASE_SHA` is the prepared commit used for native evidence,
+signing proofs and the new prefix-free tag. Signing policy remains in `release-policy.json`;
+all package, compiler, runtime, provenance, signing and final-asset gates remain mandatory.
+Existing tags/releases are preserved and no automatic tag-push publication is used.
+
+
 Never initialize or publish the original template.
 Component release tags must equal the prefix-free SemVer version (`0.1.0`,
 never `v0.1.0`); this is not a plug-in tag rule.

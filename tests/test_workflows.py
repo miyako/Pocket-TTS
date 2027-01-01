@@ -41,7 +41,7 @@ class WorkflowTests(unittest.TestCase):
     def test_description_and_formatting_changes_preserve_behavior(self):
         self.mutate("ci", lambda d: d["on"]["workflow_call"]["inputs"]["source_sha"].update(
             description="Exact source revision"))
-        self.mutate("bump-version", lambda d: d["on"]["workflow_dispatch"]["inputs"]["mode"].update(
+        self.mutate("build", lambda d: d["on"]["workflow_dispatch"]["inputs"]["mode"].update(
             description="Choose increment"))
         self.mutate("ci", lambda d: next(
             step for step in d["jobs"]["native"]["steps"] if "test_cli.py" in step.get("run", "")
@@ -55,8 +55,8 @@ class WorkflowTests(unittest.TestCase):
             ("ci", "configuration", "scripts/workflow_contract.py"),
             ("build", "compile", "scripts/accept_hosted.py"),
             ("build", "preflight", "sign_release.py"),
-            ("build", "preflight", "release_source.py"),
-            ("bump-version", "bump", "release_source.py"),
+            ("build", "preflight", " preflight"),
+            ("build", "preflight", "bump --mode"),
             ("build", "publish", "scripts/release_assets.py"),
         ):
             path = self.root / ".github/workflows" / (name + ".yml")
@@ -122,8 +122,7 @@ class WorkflowTests(unittest.TestCase):
         cases = [
             ("ci", lambda d: d["on"].update(push={"tags": ["*"]})),
             ("build", lambda d: d["on"].update(push={"tags": ["*"]})),
-            ("bump-version", lambda d: d["on"].update(push={"tags": ["*"]})),
-            ("bump-version", lambda d: d["on"]["workflow_dispatch"]["inputs"]["mode"].update(options=["patch"])),
+            ("build", lambda d: d["on"]["workflow_dispatch"]["inputs"]["mode"].update(options=["patch"])),
             ("build", lambda d: d["on"].update(workflow_dispatch={"inputs": {"version": {"type": "string"}}})),
             ("build", lambda d: d["on"].update(workflow_dispatch={"inputs": {"require_apple_signing": {"type": "boolean"}}})),
             ("build", lambda d: d["jobs"]["preflight"]["steps"][0].update({"if": "false"})),
@@ -132,7 +131,7 @@ class WorkflowTests(unittest.TestCase):
             ("build", lambda d: d["jobs"]["compile"].update(needs=["preflight"])),
             ("build", lambda d: d["jobs"]["publish"].update(needs=["preflight"])),
             ("build", lambda d: d["jobs"]["preflight"]["outputs"].update(source_sha="main")),
-            ("bump-version", lambda d: d["jobs"]["bump"]["steps"][0]["with"].update(ref="main")),
+            ("build", lambda d: d["jobs"]["preflight"]["steps"][1]["with"].update(ref="main")),
             ("build", lambda d: d["jobs"]["compile"].update({"if": "false"})),
             ("ci", lambda d: d.update(permissions={"contents": "write"})),
             ("ci", lambda d: d["jobs"]["native"].update({"continue-on-error": True})),
@@ -141,10 +140,10 @@ class WorkflowTests(unittest.TestCase):
                                 if "test_cli.py" in s.get("run", "")).update({"if": "false"})),
             ("build", lambda d: d["jobs"]["compile"]["env"].update(RELEASE_SHA="main")),
             ("build", lambda d: d["jobs"]["compile"].update(env={"LEAK": "${{ secrets.KEYCHAIN_PASSWORD }}"})),
-            ("build", lambda d: d["jobs"]["preflight"].update(permissions={"contents": "write"})),
+            ("build", lambda d: d["jobs"]["preflight"].update(permissions={"contents": "read"})),
             ("build", lambda d: d["jobs"]["preflight"]["steps"].append({"run": "git push origin HEAD:main"})),
-            ("bump-version", lambda d: d["jobs"]["bump"]["steps"].append({"run": "gh workflow run build.yml"})),
-            ("bump-version", lambda d: d["jobs"]["bump"]["steps"].append({"run": "python scripts/build_cli.py"})),
+            ("build", lambda d: d["jobs"]["preflight"]["steps"].append({"run": "gh workflow run build.yml"})),
+            ("build", lambda d: d["jobs"]["preflight"]["steps"].append({"run": "python scripts/build_cli.py"})),
             ("ci", lambda d: d["jobs"]["configuration"]["steps"].append({"run": "gh secret set NAME"})),
             ("ci", lambda d: d["jobs"]["configuration"]["steps"].append({"run": "gh release create 1.0.0"})),
             ("ci", lambda d: next(s for s in d["jobs"]["assembly"]["steps"]
@@ -158,7 +157,7 @@ class WorkflowTests(unittest.TestCase):
                                     {"with": {"name": "cli-assets", "path": "build/cli-assets"}})),
         ]
         original = {name: (self.root / ".github/workflows" / (name + ".yml")).read_text()
-                    for name in ("ci", "build", "bump-version")}
+                    for name in ("ci", "build")}
         for name, action in cases:
             with self.subTest(action=action):
                 self.mutate(name, action)
