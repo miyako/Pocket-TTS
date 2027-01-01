@@ -59,7 +59,7 @@ The standalone CLI speaks protocol version 1. Its top-level probe is:
 
 | Invocation | Standard output |
 | --- | --- |
-| `pocket-tts-cli --version` | `{"protocol":1,"version":"0.1.0"}` |
+| `pocket-tts-cli --version` | `{"protocol":1,"version":"21.0.0"}` |
 
 Add `--help` after a command for its options. The component's `version()` method
 returns a larger build and capability envelope with the same protocol and
@@ -389,12 +389,12 @@ is named from its validated tag, for example:
 {"tag": "0.1.0", "version": "0.1.0"}
 ```
 
-The three checked-in workflows are validated against
+The two checked-in release workflows are validated against
 [`workflow-contract.json`](workflow-contract.json) by
 [`scripts/workflow_contract.py`](scripts/workflow_contract.py). Install its
 pinned parser with `python3 -m pip install -r tooling/requirements-workflow.txt`
-before validation. **Bump version** updates only synchronized source metadata;
-**Build** compiles, signs, tests and publishes. Neither creates an unsigned
+before validation. combined **Build** updates synchronized source metadata, then compiles, signs,
+tests and publishes the prepared commit. Neither creates an unsigned
 fallback when the policy requires signing.
 
 Authorized maintainers configure the six Apple credential names using the
@@ -419,3 +419,23 @@ is Rust (`cd cli && cargo test`), the native binaries are built with
 `scripts/build_cli.py`, and the component is compiled, packaged and loaded in a
 real host by `scripts/accept_local.py`. The local tool4d download is pinned in
 `package.json`.
+
+
+## Component package layout and releases
+
+The authoritative component version is stored in the root `Info.plist` and is
+synchronized with `package.json`, `template.json`, CLI metadata, documentation
+and host contracts. Release archives contain `<repository>.4dbase/Contents/`
+with `Contents/Info.plist` and the component resources under `Contents/`.
+
+For tool4d 20.8 host acceptance only, `scripts/test_4d.py` stages a temporary
+exact-byte runtime view with the archived `.4DZ`, `Resources`, and `Libraries`
+adjacent to one another. This view is test-only and is never substituted for the
+strict `Contents/`-based release ZIP.
+
+Run **Build** on `main` with the optional semantic `mode` input (patch is the
+default). One dispatch bumps and synchronizes the plist and other version
+surfaces, commits the prepared source, validates that exact commit, and uses
+the bumped version as the prefix-free tag. The former standalone version-bump
+workflow is no longer used. Existing tags, releases and signing policy entries
+are not rewritten.

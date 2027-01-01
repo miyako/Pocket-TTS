@@ -1,9 +1,19 @@
 name: Build
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Semantic version increment
+        required: true
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: read
+
+env:
+  DISPATCH_SHA: ${{ github.sha }}
 
 concurrency:
   group: publish
@@ -12,6 +22,8 @@ concurrency:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
       release_tag: ${{ steps.source.outputs.release_tag }}
@@ -34,10 +46,16 @@ jobs:
         run: python -m pip install -r tooling/requirements-workflow.txt
       - name: Validate canonical workflow contract before building
         run: python scripts/workflow_contract.py
-      - name: Validate immutable source version, main ancestry and release availability before builds
+      - name: Bump the authoritative plist and synchronize version metadata
+        id: bump
+        env:
+          MODE: ${{ inputs.mode }}
+        run: python scripts/release_source.py --repository "$GITHUB_REPOSITORY" bump --mode "$MODE"
+      - name: Validate immutable prepared source version, main ancestry and release availability before builds
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.bump.outputs.source_sha }}
         run: python scripts/release_source.py --repository "$GITHUB_REPOSITORY" preflight
       - name: Require initialized matching repository, version and explicit 4D opt-in
         env:

@@ -2,6 +2,7 @@
 """Verify downloaded accepted assets before creating a release tag and publication."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import re
 import stat
@@ -18,7 +19,7 @@ from test_4d import _read_json, validate_status
 
 def verify_windows_executable(archive, config, manifest, target="windows-x64"):
     """Bind the final archive's Windows executable to the accepted native build."""
-    expected = config["repository"] + ".4dbase/" + windows_policy_paths(config)[target]
+    expected = config["repository"] + ".4dbase/Contents/" + windows_policy_paths(config)[target]
     expected_hash = manifest.get("binary_sha256")
     if not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
         raise ValueError("Windows build evidence must identify the executable SHA256")
@@ -38,7 +39,18 @@ def verify_windows_executable(archive, config, manifest, target="windows-x64"):
         raise ValueError("final component ZIP is invalid") from error
 
 
-def verify_windows_signing(manifests, config, repository, revision):
+def dispatch_revision(release_revision, explicit=None):
+    """Resolve the original run SHA while retaining standalone compatibility."""
+    dispatch = explicit or os.environ.get("DISPATCH_SHA") or os.environ.get("GITHUB_SHA") or release_revision
+    if os.environ.get("DISPATCH_SHA") and os.environ.get("GITHUB_SHA") not in ("", dispatch):
+        raise ValueError("dispatch SHA does not match the workflow context")
+    if not re.fullmatch(r"[0-9a-f]{40}", dispatch):
+        raise ValueError("Windows signing requires the exact dispatch checkout")
+    return dispatch
+
+
+def verify_windows_signing(manifests, config, repository, revision, dispatch_sha=None):
+    dispatch_sha = dispatch_revision(revision, dispatch_sha)
     if not isinstance(manifests, dict) or set(manifests) != set(WINDOWS_TARGETS):
         raise ValueError("Windows signing provenance requires both native Windows manifests")
     proof = manifests["windows-x64"].get("windows_signing")
@@ -71,7 +83,7 @@ def verify_windows_signing(manifests, config, repository, revision):
             or source.get("workflow_ref") != repository + "/.github/workflows/build.yml@refs/heads/main"
             or source.get("ref") != "refs/heads/main"
             or source.get("event") != "workflow_dispatch"
-            or source.get("commit") != revision
+            or source.get("commit") != dispatch_sha
             or source.get("service_workflow_ref") != service_ref
             or source.get("policy_ref") != signing["policy_ref"]
             or source.get("policy_sha") != signing["policy_sha"]
@@ -86,7 +98,7 @@ def verify_windows_signing(manifests, config, repository, revision):
             "digest": signing[kind + "_artifact_digest"],
             "run_id": str(source["run_id"]),
             "repository_id": str(source["repository_id"]),
-            "head_sha": revision,
+            "head_sha": dispatch_sha,
         }
         if (not isinstance(artifact, dict)
                 or any(str(artifact.get(key)) != value for key, value in expected.items())
@@ -165,10 +177,10 @@ def verify_signing_proof(root, config, revision, compile_input, unsigned_hash, a
                    or entry.get("verified") is not True for entry in signed)):
         raise ValueError("signing proof requires verified CLI and native Libraries")
     paths = [entry["path"] for entry in signed]
-    cli = "Resources/bin/macOS/" + config["cli"]
+    cli = "Contents/Resources/bin/macOS/" + config["cli"]
     if (len(set(paths)) != len(paths)
-            or not {cli, "Libraries/lib4d-arm64.dylib"} <= set(paths)
-            or any(path != cli and (not path.startswith("Libraries/")
+            or not {cli, "Contents/Libraries/lib4d-arm64.dylib"} <= set(paths)
+            or any(path != cli and (not path.startswith("Contents/Libraries/")
                    or any(token in ("", ".", "..") for token in path.split("/"))
                    or "\\" in path or ":" in path) for path in paths)):
         raise ValueError("signing proof paths must identify the configured CLI and native Libraries")
@@ -207,7 +219,7 @@ def verify_cli_assets(root, config, component, windows_manifests, report, assets
     entries = report.get("cli_assets")
     names = cli_asset_names(config)
     executables = cli_executable_names(config)
-    resource_paths = cli_resource_paths(config)
+    resource_paths = {target: "Contents/" + path for target, path in cli_resource_paths(config).items()}
     if (not isinstance(entries, list) or len(entries) != len(CLI_ASSET_TARGETS)
             or not all(isinstance(entry, dict) for entry in entries)
             or [entry.get("target") for entry in entries] != list(CLI_ASSET_TARGETS)):

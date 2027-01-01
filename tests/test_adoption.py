@@ -107,7 +107,7 @@ class AdoptionTests(unittest.TestCase):
         return [
             {"nameWithOwner": "owner/AdoptionTest"},
             [{"name": name, "path": ".github/workflows/" + file + ".yml", "state": "active"}
-             for file, name in (("build", "Build"), ("bump-version", "Bump version"), ("ci", "CI"))],
+             for file, name in (("build", "Build"), ("ci", "CI"))],
             [{"name": name, "updatedAt": "2026-12-07T00:00:00Z"}
              for name in sorted(workflow_contract.REQUIRED_SECRETS)],
             [{"path": path.relative_to(self.root).as_posix(), "type": "file",
@@ -350,13 +350,13 @@ class AdoptionTests(unittest.TestCase):
         archive = Path(report["artifact"]["path"])
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), report["artifact"]["sha256"])
         with zipfile.ZipFile(archive) as packed:
-            self.assertIn(b"Copyright 2009 The Go Authors.", packed.read("AdoptionTest.4dbase/Resources/licenses/Go-LICENSE.txt"))
-            syntax = packed.read("AdoptionTest.4dbase/Resources/en.lproj/syntaxEN.json")
+            self.assertIn(b"Copyright 2009 The Go Authors.", packed.read("AdoptionTest.4dbase/Contents/Resources/licenses/Go-LICENSE.txt"))
+            syntax = packed.read("AdoptionTest.4dbase/Contents/Resources/en.lproj/syntaxEN.json")
             self.assertIn(b"Identifier", syntax)
             self.assertNotIn(b"Greeting", syntax)
-            self.assertEqual(packed.getinfo("AdoptionTest.4dbase/Resources/bin/macOS/adoption-cli").external_attr >> 16 & 0o777, 0o755)
-            self.assertIn("AdoptionTest.4dbase/Libraries/lib4d-arm64.dylib", packed.namelist())
-            with zipfile.ZipFile(io.BytesIO(packed.read("AdoptionTest.4dbase/AdoptionTest.4DZ"))) as project:
+            self.assertEqual(packed.getinfo("AdoptionTest.4dbase/Contents/Resources/bin/macOS/adoption-cli").external_attr >> 16 & 0o777, 0o755)
+            self.assertIn("AdoptionTest.4dbase/Contents/Libraries/lib4d-arm64.dylib", packed.namelist())
+            with zipfile.ZipFile(io.BytesIO(packed.read("AdoptionTest.4dbase/Contents/AdoptionTest.4DZ"))) as project:
                 self.assertIn("Project/", project.namelist())
                 self.assertFalse(any(name.endswith(".4dm") for name in project.namelist()))
         shutil.copy2(archive, destination / archive.name)

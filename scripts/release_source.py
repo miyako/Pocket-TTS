@@ -19,17 +19,23 @@ def git(root, *arguments):
 
 def dispatch_source(root, env=None):
     env = os.environ if env is None else env
-    ref, revision = env.get("GITHUB_REF", ""), env.get("GITHUB_SHA", "")
+    ref = env.get("GITHUB_REF", "")
+    dispatch_revision = env.get("DISPATCH_SHA") or env.get("GITHUB_SHA", "")
+    revision = env.get("RELEASE_SHA") or dispatch_revision
+    if env.get("DISPATCH_SHA") and env.get("GITHUB_SHA") not in ("", dispatch_revision):
+        raise ValueError("dispatch SHA does not match the workflow context")
     if env.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or not ref.startswith("refs/heads/"):
         raise ValueError("release actions require an explicitly selected branch dispatch")
     git(root, "check-ref-format", ref)
-    if not re.fullmatch(r"[0-9a-f]{40}", revision, flags=re.ASCII):
-        raise ValueError("dispatch requires a full normalized source SHA")
+    for value in (dispatch_revision, revision):
+        if not re.fullmatch(r"[0-9a-f]{40}", value, flags=re.ASCII):
+            raise ValueError("dispatch requires a full normalized source SHA")
     if git(root, "rev-parse", "HEAD") != revision:
-        raise ValueError("checkout must match the immutable dispatch SHA")
+        raise ValueError("checkout must match the immutable release SHA")
     if git(root, "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("release source checkout must be clean, including the index")
     return ref, revision
+
 
 
 def fetch_branch(root, ref):
@@ -42,21 +48,25 @@ def bump(root, repository, mode, env=None):
     ref, revision = dispatch_source(root, env)
     remote = fetch_branch(root, ref)
     if git(root, "rev-parse", remote) != revision:
-        raise ValueError("selected branch moved since dispatch; run Bump version again")
+        raise ValueError("selected branch moved since dispatch; run Build again")
     result = next_version(root, mode, repository)
     changed = apply(root, result["version"], repository, stage=True)["changed_paths"]
     if not changed:
         raise ValueError("version bump did not change any source metadata")
     git(root, "-c", "user.name=github-actions[bot]", "-c",
         "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-        "commit", "-m", "Bump version to " + result["version"])
+        "commit", "-m", "Bump component version to " + result["version"])
     git(root, "push", "origin", "HEAD:" + ref)
     return {**result, "source_sha": git(root, "rev-parse", "HEAD"), "branch": ref}
 
 
 def preflight(root, repository, env=None):
+    env = os.environ if env is None else env
     require_main(env)
     ref, revision = dispatch_source(root, env)
+    dispatch_revision = env.get("DISPATCH_SHA") or env.get("GITHUB_SHA") or revision
+    if dispatch_revision != revision:
+        git(root, "merge-base", "--is-ancestor", dispatch_revision, revision)
     config = configuration(Path(root).resolve(), repository)
     plan(root, config["version"], repository)
     remote = fetch_branch(root, ref)
@@ -65,7 +75,7 @@ def preflight(root, repository, env=None):
     versions = [stable(tag.removeprefix("v")) for tag in tags
                 if re.fullmatch("v?" + STABLE, tag, flags=re.ASCII)]
     if versions and stable(config["version"]) <= max(versions):
-        raise ValueError("source version must exceed stable release history; run Bump version first")
+        raise ValueError("source version must exceed stable release history; run Build first")
     available(root, repository, config["version"])
     return {"source_sha": revision, "release_tag": config["version"]}
 

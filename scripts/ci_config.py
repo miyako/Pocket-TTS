@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
+import plistlib
 from initialize import validate as validate_initialization
 
 
@@ -64,13 +65,14 @@ def read_cli_binaries(root, config, source):
     resource_paths = cli_resource_paths(config)
     if source.is_dir():
         binaries = {}
+        resource_root = source / "Contents" if (source / "Contents").is_dir() else source
         for target in CLI_ASSET_TARGETS:
-            path = source / resource_paths[target]
+            path = resource_root / resource_paths[target]
             if not path.is_file() or path.is_symlink():
                 raise ValueError("component is missing a regular CLI resource: " + resource_paths[target])
             binaries[target] = path.read_bytes()
     elif source.is_file():
-        prefix = config["repository"] + ".4dbase/"
+        prefix = config["repository"] + ".4dbase/Contents/"
         binaries = {}
         try:
             with zipfile.ZipFile(source) as archive:
@@ -107,6 +109,8 @@ def package_cli_assets(root, config, source, destination, *, inspection=False):
     from package_component import write_zip
     root = Path(root).resolve()
     config_paths = cli_resource_paths(config)
+    if Path(source).is_file():
+        config_paths = {target: "Contents/" + path for target, path in config_paths.items()}
     binaries = read_cli_binaries(root, config, source)
     destination = Path(destination)
     if not destination.is_absolute():
@@ -208,6 +212,16 @@ def load_config(root=ROOT, *, initialized=False, repository=None, tag=None):
             raise ValueError("actual repository does not match template.json")
     if tag is not None and tag != config["version"]:
         raise ValueError("release tag must equal template.json version without a v prefix")
+    info_path = Path(root) / "Info.plist"
+    if info_path.exists() or info_path.is_symlink():
+        if not info_path.is_file() or info_path.is_symlink():
+            raise ValueError("Info.plist must be a regular non-symlink file")
+        with info_path.open("rb") as stream:
+            info = plistlib.load(stream)
+        if not isinstance(info, dict) or any(
+                info.get(key) != config["version"]
+                for key in ("CFBundleShortVersionString", "CFBundleVersion")):
+            raise ValueError("Info.plist versions must match template.json version")
     return config
 
 

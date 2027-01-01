@@ -385,7 +385,7 @@ Else
 		If ($result.value.version="")
 			$report.versionFeatureOK:=False
 		End if
-		If ($result.value.version#"0.1.0")
+		If ($result.value.version#"21.0.0")
 			$report.versionFeatureOK:=False
 		End if
 	End if
