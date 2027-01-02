@@ -220,7 +220,7 @@ folder, is supported.
 | `clearModelCache(model)` | none | Component-side destructive helper; stops the worker, then removes `<cache>/huggingface` and `<cache>/http`. |
 
 The executable's top-level `--version` probe is the compact protocol envelope
-`{"protocol":1,"version":"21.0.1"}`. The component's `version()` method uses the
+`{"protocol":1,"version":"21.0.2"}`. The component's `version()` method uses the
 richer `version` command, which carries the same protocol and component version
 plus build, defaults and capability details.
 

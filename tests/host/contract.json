@@ -60,7 +60,7 @@
       },
       {
         "path": "/version/value/version",
-        "equals": "21.0.1"
+        "equals": "21.0.2"
       },
       {
         "path": "/target",
@@ -566,7 +566,7 @@
       },
       {
         "path": "/renamedExecutable/stdout",
-        "equals": "{\"protocol\":1,\"version\":\"21.0.1\"}\n"
+        "equals": "{\"protocol\":1,\"version\":\"21.0.2\"}\n"
       },
       {
         "path": "/unknownFieldRaw/ok",
